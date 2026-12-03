@@ -38,6 +38,9 @@ function lp_migrate(): void
                 . 'account_id INT NULL, created_at DATETIME NOT NULL, handled_at DATETIME NULL)' . $tail,
             'CREATE INDEX ix_signup_status ON signup_requests (status, id)',
         ],
+        3 => [
+            'ALTER TABLE pages ADD COLUMN join_mode VARCHAR(10) NOT NULL DEFAULT \'direct\'',
+        ],
     ];
     foreach ($steps as $n => $sqls) {
         if ($n <= $v) {

@@ -228,7 +228,7 @@ function lp_go(array $page): void
     if ($token === '') {
         json_out(['ok' => false, 'error' => 'no_bot'], 200);
     }
-    $r = tg_create_invite($token, (int)$page['chat_id'], 'lp-' . substr((string)$v['vid'], 0, 8), 86400);
+    $r = tg_create_invite($token, (int)$page['chat_id'], 'lp-' . substr((string)$v['vid'], 0, 8), 86400, ($page['join_mode'] ?? 'direct') === 'request');
     $link = is_array($r['result'] ?? null) ? (string)($r['result']['invite_link'] ?? '') : '';
     if (!$r['ok'] || $link === '') {
         error_log('createChatInviteLink failed for page ' . $page['id'] . ': ' . $r['error']);

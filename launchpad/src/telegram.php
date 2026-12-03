@@ -38,14 +38,26 @@ function tg_resolve_chat(string $token, string $ref): array
     return tg_call($token, 'getChat', ['chat_id' => $ref]);
 }
 
-function tg_create_invite(string $token, int $chatId, string $name, int $ttlSeconds): array
+/** $request true: the visitor taps Request to join and JoinPath approves it. Telegram does not allow member_limit together with this. */
+function tg_create_invite(string $token, int $chatId, string $name, int $ttlSeconds, bool $request = false): array
 {
-    return tg_call($token, 'createChatInviteLink', [
-        'chat_id' => $chatId,
-        'name' => clip($name, 32),
-        'member_limit' => 1,
-        'expire_date' => time() + $ttlSeconds,
-    ]);
+    $p = ['chat_id' => $chatId, 'name' => clip($name, 32), 'expire_date' => time() + $ttlSeconds];
+    if ($request) {
+        $p['creates_join_request'] = true;
+    } else {
+        $p['member_limit'] = 1;
+    }
+    return tg_call($token, 'createChatInviteLink', $p);
+}
+
+function tg_approve_join(string $token, int $chatId, int $userId): array
+{
+    return tg_call($token, 'approveChatJoinRequest', ['chat_id' => $chatId, 'user_id' => $userId]);
+}
+
+function tg_decline_join(string $token, int $chatId, int $userId): array
+{
+    return tg_call($token, 'declineChatJoinRequest', ['chat_id' => $chatId, 'user_id' => $userId]);
 }
 
 function tg_set_webhook(string $token, string $url, string $secret): array
@@ -53,7 +65,7 @@ function tg_set_webhook(string $token, string $url, string $secret): array
     return tg_call($token, 'setWebhook', [
         'url' => $url,
         'secret_token' => $secret,
-        'allowed_updates' => ['chat_member', 'my_chat_member'],
+        'allowed_updates' => ['chat_member', 'my_chat_member', 'chat_join_request'],
         'max_connections' => 20,
         'drop_pending_updates' => false,
     ]);

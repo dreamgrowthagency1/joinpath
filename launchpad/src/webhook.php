@@ -11,6 +11,41 @@ function tg_is_member_status(array $m): bool
 }
 
 /**
+ * Someone tapped "Request to join" on one of our links. Approve the first request per link and
+ * decline any later one, so a forwarded link behaves like a single-use link. Links we did not create are left alone.
+ */
+function lp_handle_join_request(array $page, array $r): void
+{
+    $chat = $r['chat'] ?? [];
+    if (empty($page['chat_id']) || (int)($chat['id'] ?? 0) !== (int)$page['chat_id']) {
+        return;
+    }
+    $linkUrl = (string)($r['invite_link']['invite_link'] ?? '');
+    $userId = (int)($r['from']['id'] ?? 0);
+    if ($linkUrl === '' || $userId === 0) {
+        return;
+    }
+    $row = db_one('SELECT * FROM invite_links WHERE page_id=? AND link=?', [$page['id'], clip($linkUrl, 190)]);
+    if (!$row) {
+        return;
+    }
+    $token = page_bot_token($page);
+    if ($token === '') {
+        return;
+    }
+    $claimed = db_exec('UPDATE invite_links SET used_at=? WHERE id=? AND used_at IS NULL', [now_utc(), $row['id']]);
+    if ($claimed < 1) {
+        tg_decline_join($token, (int)$page['chat_id'], $userId);
+        return;
+    }
+    $res = tg_approve_join($token, (int)$page['chat_id'], $userId);
+    if (!$res['ok']) {
+        db_exec('UPDATE invite_links SET used_at=NULL WHERE id=?', [$row['id']]);
+        error_log('approveChatJoinRequest failed for page ' . $page['id'] . ': ' . $res['error']);
+    }
+}
+
+/**
  * Handle one Telegram update for a page. Returns the join id to send to Meta (or 0).
  * Separated from HTTP so it can be tested.
  */
@@ -29,6 +64,10 @@ function process_update(array $page, array $u): int
                 'updated_at' => now_utc(),
             ]);
         }
+        return 0;
+    }
+    if (isset($u['chat_join_request'])) {
+        lp_handle_join_request($page, $u['chat_join_request']);
         return 0;
     }
     if (!isset($u['chat_member'])) {

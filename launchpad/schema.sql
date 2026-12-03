@@ -40,6 +40,7 @@ CREATE TABLE pages (
   chat_ref VARCHAR(120) NOT NULL DEFAULT '',
   chat_id BIGINT NULL,
   chat_title VARCHAR(190) NOT NULL DEFAULT '',
+  join_mode VARCHAR(10) NOT NULL DEFAULT 'request',
   webhook_key VARCHAR(32) NOT NULL,
   webhook_secret VARCHAR(64) NOT NULL,
   webhook_set_at DATETIME NULL,
