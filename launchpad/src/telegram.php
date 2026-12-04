@@ -1,12 +1,20 @@
 <?php
 declare(strict_types=1);
 
-function tg_call(string $token, string $method, array $params = []): array
+function tg_call(string $token, string $method, array $params = [], bool $retried = false): array
 {
     $r = http_json('POST', 'https://api.telegram.org/bot' . $token . '/' . $method, $params ?: new stdClass(), 10);
     $b = $r['body'] ?? null;
     if ($r['status'] === 200 && is_array($b) && !empty($b['ok'])) {
         return ['ok' => true, 'result' => $b['result'] ?? null, 'error' => '', 'code' => 200];
+    }
+    if ((int)$r['status'] === 429 && !$retried) {
+        // Telegram says wait a moment. Wait up to 3 seconds once, then try again.
+        $wait = is_array($b) ? (int)($b['parameters']['retry_after'] ?? 1) : 1;
+        if ($wait <= 3) {
+            sleep(max(1, $wait));
+            return tg_call($token, $method, $params, true);
+        }
     }
     $err = is_array($b) && isset($b['description']) ? (string)$b['description'] : ($r['error'] ?: 'HTTP ' . $r['status']);
     return ['ok' => false, 'result' => null, 'error' => clip($err, 200), 'code' => (int)$r['status']];
