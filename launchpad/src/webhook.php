@@ -11,12 +11,15 @@ function tg_is_member_status(array $m): bool
 }
 
 /**
- * Someone tapped "Request to join" on one of our links. Approve the first request per link and
+ * Someone tapped "Request to join" on one of our links. Only when the page is set to auto-approve: approve the first request per link and
  * decline any later one, so a forwarded link behaves like a single-use link. Links we did not create are left alone.
  */
 function lp_handle_join_request(array $page, array $r): void
 {
     $chat = $r['chat'] ?? [];
+    if (($page['join_mode'] ?? '') !== 'auto') {
+        return; // Request only: the admin approves in Telegram.
+    }
     if (empty($page['chat_id']) || (int)($chat['id'] ?? 0) !== (int)$page['chat_id']) {
         return;
     }

@@ -91,7 +91,7 @@ function health_run_all(array $page): array
             $out['webhook'] = ['bad', 'Webhook is not set to JoinPath. Save the page to reconnect.'];
         } elseif (!empty($w['result']['last_error_message']) && (time() - (int)($w['result']['last_error_date'] ?? 0)) < 3600) {
             $out['webhook'] = ['bad', 'Telegram could not deliver: ' . clip((string)$w['result']['last_error_message'], 120)];
-        } elseif (($page['join_mode'] ?? 'direct') === 'request' && !in_array('chat_join_request', (array)($w['result']['allowed_updates'] ?? []), true)) {
+        } elseif (($page['join_mode'] ?? 'direct') === 'auto' && !in_array('chat_join_request', (array)($w['result']['allowed_updates'] ?? []), true)) {
             $out['webhook'] = ['bad', 'Join requests are not reaching JoinPath yet. Save the page to reconnect.'];
         } else {
             $out['webhook'] = ['ok', empty($page['last_webhook_at']) ? 'Webhook is set. Waiting for the first update.' : 'Last update from Telegram ' . ago($page['last_webhook_at'])];

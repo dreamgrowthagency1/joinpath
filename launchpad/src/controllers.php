@@ -400,9 +400,10 @@ function page_page_form(int $id = 0): void
         . '<div class="help">The bot must be an admin with permission to invite users via link.</div></div>';
     $jm = (string)$g('join_mode', $page ? ($page['join_mode'] ?? 'direct') : 'request');
     echo '<div class="field"><label for="f_join_mode">How visitors join</label><select id="f_join_mode" name="join_mode">'
-        . '<option value="request"' . ($jm === 'request' ? ' selected' : '') . '>Request to join (JoinPath approves it automatically)</option>'
+        . '<option value="request"' . ($jm === 'request' ? ' selected' : '') . '>Request to join (you approve in Telegram)</option>'
+        . '<option value="auto"' . ($jm === 'auto' ? ' selected' : '') . '>Request to join, approved automatically</option>'
         . '<option value="direct"' . ($jm === 'direct' ? ' selected' : '') . '>Join directly (single-use link)</option></select>'
-        . '<div class="help">Request to join shows a Request to join button in Telegram, not a direct Join. Tracking works the same. Save the page after changing this.</div></div>';
+        . '<div class="help">Request to join shows a Request to join button in Telegram. With manual approval, the channel admin accepts each request in Telegram. Tracking works the same in every mode. Save the page after changing this.</div></div>';
 
     echo '</div></div>';
     echo lp_design_editor($c, (string)$g('template', 'channel'), (string)$g('custom_html', $page['custom_html'] ?? ''));
@@ -503,7 +504,7 @@ function do_page_save(int $id = 0): void
     $row = [
         'name' => $name, 'status' => $status, 'template' => $template, 'content_json' => $content, 'custom_html' => $html,
         'pixel_id' => $pixel, 'test_event_code' => $testCode, 'event_name' => $event, 'chat_ref' => clip($p('chat_ref'), 110),
-        'join_mode' => $p('join_mode') === 'direct' ? 'direct' : 'request',
+        'join_mode' => in_array($p('join_mode'), ['direct', 'auto'], true) ? $p('join_mode') : 'request',
         'updated_at' => now_utc(),
     ];
     $capi = $p('capi_token');
