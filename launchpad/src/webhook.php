@@ -11,41 +11,55 @@ function tg_is_member_status(array $m): bool
 }
 
 /**
- * Someone tapped "Request to join" on one of our links. Only when the page is set to auto-approve: approve the first request per link and
- * decline any later one, so a forwarded link behaves like a single-use link. Links we did not create are left alone.
+ * Someone tapped "Request to join" on one of our links.
+ * 1) If the page sends its Meta event on request, record it now (once per link). Returns that join id.
+ * 2) If the page is set to auto-approve, approve the first request per link and decline later ones.
+ * Links we did not create are left alone.
  */
-function lp_handle_join_request(array $page, array $r): void
+function lp_handle_join_request(array $page, array $u): int
 {
+    $r = $u['chat_join_request'];
     $chat = $r['chat'] ?? [];
-    if (($page['join_mode'] ?? '') !== 'auto') {
-        return; // Request only: the admin approves in Telegram.
-    }
     if (empty($page['chat_id']) || (int)($chat['id'] ?? 0) !== (int)$page['chat_id']) {
-        return;
+        return 0;
     }
     $linkUrl = (string)($r['invite_link']['invite_link'] ?? '');
     $userId = (int)($r['from']['id'] ?? 0);
     if ($linkUrl === '' || $userId === 0) {
-        return;
+        return 0;
     }
     $row = db_one('SELECT * FROM invite_links WHERE page_id=? AND link=?', [$page['id'], clip($linkUrl, 190)]);
     if (!$row) {
-        return;
+        return 0;
     }
-    $token = page_bot_token($page);
-    if ($token === '') {
-        return;
+    $joinId = 0;
+    if (($page['event_on'] ?? 'join') === 'request' && !db_val('SELECT COUNT(*) FROM joins WHERE invite_link_id=?', [$row['id']])) {
+        try {
+            $joinId = db_insert('joins', [
+                'page_id' => $page['id'], 'visitor_id' => $row['visitor_id'], 'invite_link_id' => $row['id'],
+                'tg_update_id' => (int)($u['update_id'] ?? 0), 'tg_user_hash' => hash_hmac('sha256', (string)$userId, app_key()),
+                'matched' => 1, 'event_id' => 'lp_' . $row['id'], 'sent_status' => 'pending', 'last_error' => '', 'joined_at' => now_utc(),
+            ]);
+        } catch (PDOException $e) {
+            $joinId = 0; // duplicate delivery
+        }
     }
-    $claimed = db_exec('UPDATE invite_links SET used_at=? WHERE id=? AND used_at IS NULL', [now_utc(), $row['id']]);
-    if ($claimed < 1) {
-        tg_decline_join($token, (int)$page['chat_id'], $userId);
-        return;
+    if (($page['join_mode'] ?? '') === 'auto') {
+        $token = page_bot_token($page);
+        if ($token !== '') {
+            $claimed = db_exec('UPDATE invite_links SET used_at=? WHERE id=? AND used_at IS NULL', [now_utc(), $row['id']]);
+            if ($claimed < 1) {
+                tg_decline_join($token, (int)$page['chat_id'], $userId);
+            } else {
+                $res = tg_approve_join($token, (int)$page['chat_id'], $userId);
+                if (!$res['ok']) {
+                    db_exec('UPDATE invite_links SET used_at=NULL WHERE id=?', [$row['id']]);
+                    error_log('approveChatJoinRequest failed for page ' . $page['id'] . ': ' . $res['error']);
+                }
+            }
+        }
     }
-    $res = tg_approve_join($token, (int)$page['chat_id'], $userId);
-    if (!$res['ok']) {
-        db_exec('UPDATE invite_links SET used_at=NULL WHERE id=?', [$row['id']]);
-        error_log('approveChatJoinRequest failed for page ' . $page['id'] . ': ' . $res['error']);
-    }
+    return $joinId;
 }
 
 /**
@@ -70,8 +84,7 @@ function process_update(array $page, array $u): int
         return 0;
     }
     if (isset($u['chat_join_request'])) {
-        lp_handle_join_request($page, $u['chat_join_request']);
-        return 0;
+        return lp_handle_join_request($page, $u);
     }
     if (!isset($u['chat_member'])) {
         return 0;
@@ -94,6 +107,10 @@ function process_update(array $page, array $u): int
     $linkRow = $linkUrl !== '' ? db_one('SELECT * FROM invite_links WHERE page_id=? AND link=?', [$page['id'], clip($linkUrl, 190)]) : null;
     $userId = (string)($new['user']['id'] ?? '0');
     $hash = hash_hmac('sha256', $userId, app_key());
+    if ($linkRow && ($page['event_on'] ?? 'join') === 'request' && db_val('SELECT COUNT(*) FROM joins WHERE invite_link_id=?', [$linkRow['id']])) {
+        db_exec('UPDATE invite_links SET used_at=? WHERE id=?', [now_utc(), $linkRow['id']]);
+        return 0; // already counted when the request came in
+    }
     $matched = $linkRow ? 1 : 0;
     $eventId = $linkRow ? 'lp_' . $linkRow['id'] : 'lp_u' . $updateId;
     try {

@@ -398,6 +398,11 @@ function page_page_form(int $id = 0): void
         . '<div class="help">Create a bot in BotFather and paste its token. Stored encrypted.</div></div>'
         . $field('Channel or group', 'chat_ref', (string)$g('chat_ref'), 'Use @channelname. For a private channel, leave this empty, add the bot as admin and we detect it.' . ($page && $page['chat_title'] ? ' Connected: <strong>' . e($page['chat_title']) . '</strong>' : ''), 'text', false, '@yourchannel')
         . '<div class="help">The bot must be an admin with permission to invite users via link.</div></div>';
+    $eo = (string)$g('event_on', $page['event_on'] ?? 'join');
+    echo '<div class="field"><label for="f_event_on">Send the Meta event</label><select id="f_event_on" name="event_on">'
+        . '<option value="request"' . ($eo === 'request' ? ' selected' : '') . '>When the visitor sends the join request</option>'
+        . '<option value="join"' . ($eo === 'join' ? ' selected' : '') . '>When the visitor actually joins (after approval)</option></select>'
+        . '<div class="help">Applies to the two Request to join modes. On request counts people who asked, even if you approve later or never.</div></div>';
     $jm = (string)$g('join_mode', $page ? ($page['join_mode'] ?? 'direct') : 'request');
     echo '<div class="field"><label for="f_join_mode">How visitors join</label><select id="f_join_mode" name="join_mode">'
         . '<option value="request"' . ($jm === 'request' ? ' selected' : '') . '>Request to join (you approve in Telegram)</option>'
@@ -504,6 +509,7 @@ function do_page_save(int $id = 0): void
     $row = [
         'name' => $name, 'status' => $status, 'template' => $template, 'content_json' => $content, 'custom_html' => $html,
         'pixel_id' => $pixel, 'test_event_code' => $testCode, 'event_name' => $event, 'chat_ref' => clip($p('chat_ref'), 110),
+        'event_on' => $p('event_on') === 'request' ? 'request' : 'join',
         'join_mode' => in_array($p('join_mode'), ['direct', 'auto'], true) ? $p('join_mode') : 'request',
         'updated_at' => now_utc(),
     ];

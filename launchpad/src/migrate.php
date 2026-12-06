@@ -41,6 +41,9 @@ function lp_migrate(): void
         3 => [
             'ALTER TABLE pages ADD COLUMN join_mode VARCHAR(10) NOT NULL DEFAULT \'direct\'',
         ],
+        4 => [
+            'ALTER TABLE pages ADD COLUMN event_on VARCHAR(8) NOT NULL DEFAULT \'join\'',
+        ],
     ];
     foreach ($steps as $n => $sqls) {
         if ($n <= $v) {
