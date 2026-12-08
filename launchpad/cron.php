@@ -27,7 +27,13 @@ function cron_run(): void
             error_log('cron health: ' . $e->getMessage());
         }
     }
-    // 3. housekeeping once an hour
+    // 3. plan reminder emails (5 days before the plan ends), at most hourly
+    try {
+        plan_send_reminders();
+    } catch (Throwable $e) {
+        error_log('cron reminders: ' . $e->getMessage());
+    }
+    // 4. housekeeping once an hour
     if (rate_hit('cron:clean', 1, 3600)) {
         db_exec('DELETE FROM login_attempts WHERE created_at<?', [utc_plus(-86400)]);
         db_exec('DELETE FROM rate_limits WHERE window_start<?', [time() - 86400]);

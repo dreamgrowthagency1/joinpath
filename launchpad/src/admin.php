@@ -17,21 +17,11 @@ function temp_password(): string
     return substr(strtr(base64_encode(random_bytes(12)), '+/=', 'xyz'), 0, 14);
 }
 
-function local_today(): string
-{
-    return to_local(now_utc(), 'Y-m-d');
-}
-
 function local_midnight_utc(): string
 {
     $d = new DateTime('today', new DateTimeZone((string)cfg('timezone', 'Asia/Kolkata')));
     $d->setTimezone(new DateTimeZone('UTC'));
     return $d->format('Y-m-d H:i:s');
-}
-
-function ymd_label(string $ymd): string
-{
-    return date('j M', strtotime($ymd . ' 12:00:00 UTC'));
 }
 
 function plan_chip(array $a): string
@@ -54,17 +44,82 @@ function admin_tabs(string $active): string
 {
     $open = (int)db_val("SELECT COUNT(*) FROM abuse_reports WHERE status='open'");
     $pend = (int)db_val("SELECT COUNT(*) FROM signup_requests WHERE status='pending'");
-    $tabs = ['overview' => ['Overview', '/app/admin'], 'requests' => ['Requests' . ($pend ? ' (' . $pend . ')' : ''), '/app/admin/requests'], 'pages' => ['All pages', '/app/admin/pages'], 'reports' => ['Reports' . ($open ? ' (' . $open . ')' : ''), '/app/admin/reports']];
-    $h = '<div class="seg" style="margin-bottom:0;align-self:flex-start">';
+    $tabs = ['overview' => ['Overview', '/app/admin'], 'clients' => ['Clients & billing', '/app/admin/clients'], 'requests' => ['Requests' . ($pend ? ' (' . $pend . ')' : ''), '/app/admin/requests'],
+        'pages' => ['All pages', '/app/admin/pages'], 'reports' => ['Reports' . ($open ? ' (' . $open . ')' : ''), '/app/admin/reports'], 'emails' => ['Emails', '/app/admin/emails']];
+    $h = '<div class="seg" style="margin-bottom:0;align-self:flex-start;flex-wrap:wrap">';
     foreach ($tabs as $k => [$l, $href]) {
         $h .= '<a class="segopt' . ($k === $active ? ' on' : '') . '" href="' . $href . '"><span>' . e($l) . '</span></a>';
     }
     return $h . '</div>';
 }
 
+function admin_back(): string
+{
+    $b = (string)($_POST['back'] ?? '');
+    return in_array($b, ['/app/admin', '/app/admin/clients'], true) ? $b : '/app/admin/clients';
+}
+
+function admin_show_cred(): void
+{
+    if (empty($_SESSION['new_cred'])) {
+        return;
+    }
+    $c = $_SESSION['new_cred'];
+    unset($_SESSION['new_cred']);
+    echo '<div class="flash warn" style="margin-bottom:16px"><strong>' . (!empty($c['mailed']) ? 'Login details were emailed to the client. This copy is a backup and is shown only once.' : (isset($c['mailed']) ? 'Email could not be sent. Share these with the client yourself. The password is shown only once.' : 'New password. It is shown only once. Share it with the client.')) . '</strong>'
+        . '<div class="secret mono" style="margin-top:12px">Login: ' . e((string)cfg('app_url')) . '/login<br>Email: ' . e($c['email']) . '<br>Password: ' . e($c['password']) . '</div></div>';
+}
+
+function admin_extend_form(int $id, string $back, string $label = 'Extend +30 days'): string
+{
+    return '<form method="post" action="/app/admin/account">' . csrf_field() . '<input type="hidden" name="account_id" value="' . $id . '"><input type="hidden" name="back" value="' . e($back) . '">'
+        . '<button class="btn sm" name="do" value="extend" type="submit">' . e($label) . '</button></form>';
+}
+
 function client_account_ids(): array
 {
     return array_map(fn($r) => (int)$r['id'], db_all('SELECT id FROM accounts WHERE id NOT IN (SELECT account_id FROM users WHERE is_admin=1)'));
+}
+
+function admin_account_stats(string $d7): array
+{
+    $by = function (string $sql, array $p = []): array {
+        $o = [];
+        foreach (db_all($sql, $p) as $r) {
+            $o[(int)$r['a']] = $r['n'];
+        }
+        return $o;
+    };
+    return [
+        'pgAll' => $by('SELECT account_id a, COUNT(*) n FROM pages GROUP BY account_id'),
+        'pgLive' => $by("SELECT account_id a, COUNT(*) n FROM pages WHERE status='live' GROUP BY account_id"),
+        'vis' => $by('SELECT p.account_id a, COUNT(*) n FROM visitors v JOIN pages p ON p.id=v.page_id WHERE v.first_seen>=? GROUP BY p.account_id', [$d7]),
+        'jn' => $by('SELECT p.account_id a, COUNT(*) n FROM joins j JOIN pages p ON p.id=j.page_id WHERE j.joined_at>=? GROUP BY p.account_id', [$d7]),
+        'sn' => $by("SELECT p.account_id a, COUNT(*) n FROM joins j JOIN pages p ON p.id=j.page_id WHERE j.joined_at>=? AND j.sent_status='sent' GROUP BY p.account_id", [$d7]),
+        'bad' => $by("SELECT p.account_id a, COUNT(DISTINCT p.id) n FROM health_checks h JOIN pages p ON p.id=h.page_id WHERE h.status='bad' AND p.status='live' GROUP BY p.account_id"),
+        'last' => $by('SELECT p.account_id a, MAX(j.joined_at) n FROM joins j JOIN pages p ON p.id=j.page_id GROUP BY p.account_id'),
+        'lastV' => $by('SELECT p.account_id a, MAX(v.first_seen) n FROM visitors v JOIN pages p ON p.id=v.page_id GROUP BY p.account_id'),
+    ];
+}
+
+function admin_clients_with_plan(): array
+{
+    $out = [];
+    foreach (db_all('SELECT * FROM accounts WHERE id NOT IN (SELECT account_id FROM users WHERE is_admin=1) ORDER BY id DESC') as $a) {
+        $a['plan'] = plan_info($a);
+        $a['users'] = db_all('SELECT id,name,email,terms_accepted_at FROM users WHERE account_id=?', [$a['id']]);
+        $out[] = $a;
+    }
+    return $out;
+}
+
+function admin_client_emails(array $a): string
+{
+    $ul = '';
+    foreach ($a['users'] as $x) {
+        $ul .= '<div style="font-size:13px;margin-top:2px" class="muted">' . e($x['email']) . ($x['terms_accepted_at'] ? '' : ' · terms pending') . '</div>';
+    }
+    return '<div style="font-weight:600">' . e($a['name']) . '</div>' . $ul;
 }
 
 function page_admin(): void
@@ -73,24 +128,14 @@ function page_admin(): void
     $today = local_midnight_utc();
     $d7 = gmdate('Y-m-d H:i:s', time() - 7 * 86400);
     $cnt = fn(string $sql, array $p = []) => (int)db_val($sql, $p);
-
-    $accts = db_all('SELECT * FROM accounts WHERE id NOT IN (SELECT account_id FROM users WHERE is_admin=1) ORDER BY id DESC');
-    $todayYmd = local_today();
-    $paid = $expiring = $expired = $unpaid = $susp = 0;
+    $accts = admin_clients_with_plan();
+    $n = ['active' => 0, 'expiring' => 0, 'grace' => 0, 'paused' => 0, 'none' => 0, 'suspended' => 0];
     foreach ($accts as $a) {
-        if ($a['status'] === 'suspended') {
-            $susp++;
-        } elseif (empty($a['paid_until'])) {
-            $unpaid++;
-        } elseif ($a['paid_until'] < $todayYmd) {
-            $expired++;
-        } else {
-            $paid++;
-            if ((strtotime($a['paid_until'] . ' 12:00:00 UTC') - strtotime($todayYmd . ' 12:00:00 UTC')) / 86400 <= 5) {
-                $expiring++;
-            }
-        }
+        $n[$a['plan']['state']]++;
     }
+    $pend = $cnt("SELECT COUNT(*) FROM signup_requests WHERE status='pending'");
+    $openReports = $cnt("SELECT COUNT(*) FROM abuse_reports WHERE status='open'");
+    $failing = $cnt("SELECT COUNT(DISTINCT page_id) FROM health_checks WHERE status='bad'");
     $pagesLive = $cnt("SELECT COUNT(*) FROM pages WHERE status='live'");
     $pagesAll = $cnt('SELECT COUNT(*) FROM pages');
     $visToday = $cnt('SELECT COUNT(*) FROM visitors WHERE first_seen>=?', [$today]);
@@ -98,10 +143,8 @@ function page_admin(): void
     $vis7 = $cnt('SELECT COUNT(*) FROM visitors WHERE first_seen>=?', [$d7]);
     $join7 = $cnt('SELECT COUNT(*) FROM joins WHERE joined_at>=?', [$d7]);
     $sent7 = $cnt("SELECT COUNT(*) FROM joins WHERE joined_at>=? AND sent_status='sent'", [$d7]);
-    $openReports = $cnt("SELECT COUNT(*) FROM abuse_reports WHERE status='open'");
-    $failing = $cnt("SELECT COUNT(DISTINCT page_id) FROM health_checks WHERE status='bad'");
+    $mailFail = $cnt('SELECT COUNT(*) FROM mail_log WHERE ok=0 AND created_at>=?', [utc_plus(-7 * 86400)]);
 
-    // chart: visits and joins per day, last 14 days
     $dv = $dj = [];
     foreach (db_all('SELECT first_seen FROM visitors WHERE first_seen>=?', [gmdate('Y-m-d H:i:s', time() - 15 * 86400)]) as $r) {
         $k = local_day($r['first_seen']);
@@ -118,84 +161,158 @@ function page_admin(): void
         $sj[] = $dj[$day] ?? 0;
     }
 
-    // per-client numbers
-    $by = function (string $sql, array $p = []): array {
-        $o = [];
-        foreach (db_all($sql, $p) as $r) {
-            $o[(int)$r['a']] = $r['n'];
-        }
-        return $o;
-    };
-    $pgAll = $by('SELECT account_id a, COUNT(*) n FROM pages GROUP BY account_id');
-    $pgLive = $by("SELECT account_id a, COUNT(*) n FROM pages WHERE status='live' GROUP BY account_id");
-    $vis = $by('SELECT p.account_id a, COUNT(*) n FROM visitors v JOIN pages p ON p.id=v.page_id WHERE v.first_seen>=? GROUP BY p.account_id', [$d7]);
-    $jn = $by('SELECT p.account_id a, COUNT(*) n FROM joins j JOIN pages p ON p.id=j.page_id WHERE j.joined_at>=? GROUP BY p.account_id', [$d7]);
-    $sn = $by("SELECT p.account_id a, COUNT(*) n FROM joins j JOIN pages p ON p.id=j.page_id WHERE j.joined_at>=? AND j.sent_status='sent' GROUP BY p.account_id", [$d7]);
-    $bad = $by("SELECT p.account_id a, COUNT(DISTINCT p.id) n FROM health_checks h JOIN pages p ON p.id=h.page_id WHERE h.status='bad' AND p.status='live' GROUP BY p.account_id");
-    $last = $by('SELECT p.account_id a, MAX(j.joined_at) n FROM joins j JOIN pages p ON p.id=j.page_id GROUP BY p.account_id');
-    $lastV = $by('SELECT p.account_id a, MAX(v.first_seen) n FROM visitors v JOIN pages p ON p.id=v.page_id GROUP BY p.account_id');
-
     layout_start('Admin', 'admin', admin_tabs('overview'));
-    if (!empty($_SESSION['new_cred'])) {
-        $c = $_SESSION['new_cred'];
-        unset($_SESSION['new_cred']);
-        echo '<div class="flash warn"><strong>' . (!empty($c['mailed']) ? 'Login details were emailed to the client. Copy kept here as a backup, shown only once.' : 'Email could not be sent. Share these with the client yourself. The password is shown only once.') . '</strong>'
-            . '<div class="secret mono" style="margin-top:12px">Login: ' . e((string)cfg('app_url')) . '/login<br>Email: ' . e($c['email']) . '<br>Password: ' . e($c['password']) . '</div></div>';
+    admin_show_cred();
+
+    // 1. what needs you right now
+    echo '<h2 class="sec">Needs your attention</h2><div class="card"><div class="attn">';
+    $rows = 0;
+    if ($pend) {
+        $rows++;
+        echo '<div class="row"><div class="t"><b>' . $pend . ' sign-up ' . ($pend === 1 ? 'request' : 'requests') . ' waiting</b><small>Check the payment on SuperProfile, then approve.</small></div><a class="btn sm" href="/app/admin/requests">Open requests</a></div>';
     }
-    echo '<div class="grid g5">'
-        . kpi_card('Clients', (string)count($accts), $paid . ' paid · ' . $unpaid . ' not paid', 'building', 'visit')
-        . kpi_card('Paid', (string)$paid, $expiring . ' expiring in 5 days · ' . $expired . ' expired', 'check', 'join')
+    $due = array_filter($accts, fn($a) => in_array($a['plan']['state'], ['expiring', 'grace', 'paused'], true));
+    usort($due, fn($x, $y) => $x['plan']['left'] <=> $y['plan']['left']);
+    foreach ($due as $a) {
+        $rows++;
+        $i = $a['plan'];
+        $sub = ['expiring' => 'Plan ends ' . ymd_label($i['end']) . ' · ' . plan_days_text($i), 'grace' => 'Plan ended ' . ymd_label($i['end']) . ' · pages go offline after ' . ymd_label($i['grace_end']),
+            'paused' => 'Plan ended ' . ymd_label($i['end']) . ' · pages are offline'][$i['state']];
+        echo '<div class="row"><div class="t"><b>' . e($a['name']) . ' ' . plan_state_chip($i) . '</b><small>' . e($sub) . ' · ' . e($a['users'][0]['email'] ?? '') . '</small></div>' . admin_extend_form((int)$a['id'], '/app/admin', 'Payment received: extend +30 days') . '</div>';
+    }
+    if ($openReports) {
+        $rows++;
+        echo '<div class="row"><div class="t"><b>' . $openReports . ' abuse ' . ($openReports === 1 ? 'report' : 'reports') . ' open</b><small>Someone reported a page.</small></div><a class="btn sm" href="/app/admin/reports">Review</a></div>';
+    }
+    if ($failing) {
+        $rows++;
+        echo '<div class="row"><div class="t"><b>' . $failing . ' ' . ($failing === 1 ? 'page is' : 'pages are') . ' failing setup checks</b><small>Usually a bot, channel or Pixel problem on the client side.</small></div><a class="btn ghost sm" href="/app/admin/pages">See pages</a></div>';
+    }
+    if ($mailFail) {
+        $rows++;
+        echo '<div class="row"><div class="t"><b>' . $mailFail . ' ' . ($mailFail === 1 ? 'email' : 'emails') . ' failed in the last 7 days</b><small>Check the mailbox settings and send a test email.</small></div><a class="btn ghost sm" href="/app/admin/emails">Open emails</a></div>';
+    }
+    if (!$rows) {
+        echo '<div class="empty-ok">All clear. No payments due, no requests waiting and no failing pages.</div>';
+    }
+    echo '</div></div>';
+
+    // 2. clients and money
+    echo '<h2 class="sec">Clients and plans</h2><div class="grid g5">'
+        . kpi_card('Clients', (string)count($accts), $n['none'] . ' without an end date', 'building', 'visit')
+        . kpi_card('Active', (string)($n['active'] + $n['expiring'] + $n['grace']), $n['active'] . ' running well', 'check', 'join')
+        . kpi_card('Ending in 5 days', (string)$n['expiring'], 'They get a reminder email', 'alert', 'click')
+        . kpi_card('Past end date', (string)($n['grace'] + $n['paused']), $n['grace'] . ' in grace · ' . $n['paused'] . ' offline', 'x', 'bad')
+        . kpi_card('Suspended', (string)$n['suspended'], 'Set by you', 'x', 'bad')
+        . '</div>';
+
+    // 3. usage
+    echo '<h2 class="sec">Usage across all clients</h2><div class="grid g5">'
         . kpi_card('Live pages', (string)$pagesLive, $pagesAll . ' pages in total', 'pages', 'visit')
         . kpi_card('Visits today', number_format($visToday), number_format($vis7) . ' in 7 days', 'eye', 'visit')
         . kpi_card('Joins today', number_format($joinToday), number_format($join7) . ' in 7 days', 'users', 'join')
-        . '</div><div class="grid g5">'
         . kpi_card('Sent to Meta (7 days)', $join7 ? round($sent7 / $join7 * 100, 1) . '%' : '–', ($join7 - $sent7) . ' not sent', 'send', 'sent')
-        . kpi_card('Pages failing checks', (string)$failing, 'Open Setup health per client', 'alert', 'click')
-        . kpi_card('Open reports', (string)$openReports, 'Review them in the Reports tab', 'alert', 'bad')
-        . kpi_card('Suspended', (string)$susp, 'Accounts', 'x', 'bad')
+        . kpi_card('Pages failing checks', (string)$failing, 'See All pages', 'alert', 'click')
         . '</div>';
     echo '<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px"><h2 style="margin:0">Traffic across all clients</h2>'
         . legend_html([['Visits', 'var(--c-visit)', false], ['Telegram joins', 'var(--c-join)', false]]) . '</div>'
         . svg_line_chart($labels, [['values' => $sv, 'color' => 'var(--c-visit)'], ['values' => $sj, 'color' => 'var(--c-join)']], 'Visits and joins per day for the last 14 days', 900, 240) . '</div>';
+    layout_end();
+}
 
-    echo '<div class="card" style="padding-bottom:12px"><h2>Clients</h2><div class="scroll"><table style="min-width:980px"><thead><tr><th>Client</th><th>Plan</th><th class="r">Pages</th><th class="r">Visits 7d</th><th class="r">Joins 7d</th><th class="r">Sent</th><th>Checks</th><th>Last activity</th><th>Manage</th></tr></thead><tbody>';
-    if (!$accts) {
-        echo '<tr><td colspan="9" class="muted">No clients yet. Add the first one on the right.</td></tr>';
-    }
+function page_admin_clients(): void
+{
+    require_admin();
+    $d7 = gmdate('Y-m-d H:i:s', time() - 7 * 86400);
+    $st = admin_account_stats($d7);
+    $accts = admin_clients_with_plan();
+    $groups = [
+        'due' => ['Needs renewal', 'Ending within 5 days, in grace, or offline. Extend after you have checked the payment.', []],
+        'active' => ['Active', 'Plans that are running.', []],
+        'none' => ['No end date', 'Accounts without a plan end date. They are never limited. Set a date to start billing.', []],
+        'suspended' => ['Suspended', 'Pages are offline until you resume.', []],
+    ];
     foreach ($accts as $a) {
-        $id = (int)$a['id'];
-        $users = db_all('SELECT id,email,terms_accepted_at FROM users WHERE account_id=?', [$id]);
-        $ul = '';
-        foreach ($users as $x) {
-            $ul .= '<div style="font-size:13px;margin-top:2px" class="muted">' . e($x['email']) . ($x['terms_accepted_at'] ? '' : ' · terms pending') . '</div>';
+        $s = $a['plan']['state'];
+        $groups[in_array($s, ['expiring', 'grace', 'paused'], true) ? 'due' : ($s === 'active' ? 'active' : $s)][2][] = $a;
+    }
+    usort($groups['due'][2], fn($x, $y) => $x['plan']['left'] <=> $y['plan']['left']);
+    usort($groups['active'][2], fn($x, $y) => $x['plan']['left'] <=> $y['plan']['left']);
+
+    layout_start('Clients & billing', 'admin', admin_tabs('clients'));
+    admin_show_cred();
+    echo '<div class="card" style="margin-bottom:16px"><b>How billing works.</b> <span class="muted">Each payment gives 30 days. 5 days before the end date the client sees a banner and gets an email. After the end date the pages stay online for '
+        . LP_GRACE_DAYS . ' more days, then go offline until you extend. Extending counts from today, or from the current end date if the plan is still running.</span></div>';
+    echo '<div class="card" style="padding-bottom:12px"><div class="scroll"><table style="min-width:900px"><thead><tr><th>Client</th><th>Plan</th><th>Ends</th><th>Last 7 days</th><th>Manage</th></tr></thead><tbody>';
+    if (!$accts) {
+        echo '<tr><td colspan="5" class="muted">No clients yet. Add the first one below.</td></tr>';
+    }
+    foreach ($groups as [$title, $hint, $list]) {
+        if (!$list) {
+            continue;
         }
-        $j = (int)($jn[$id] ?? 0);
-        $s = (int)($sn[$id] ?? 0);
-        $la = max((string)($last[$id] ?? ''), (string)($lastV[$id] ?? ''));
-        $b = (int)($bad[$id] ?? 0);
-        echo '<tr><td><div style="font-weight:600">' . e($a['name']) . '</div>' . $ul . '</td><td>' . plan_chip($a) . ($a['plan_note'] ? '<div class="muted" style="font-size:12px;margin-top:4px">' . e($a['plan_note']) . '</div>' : '') . '</td>'
-            . '<td class="r">' . (int)($pgLive[$id] ?? 0) . ' / ' . (int)($pgAll[$id] ?? 0) . '</td><td class="r">' . number_format((int)($vis[$id] ?? 0)) . '</td><td class="r">' . number_format($j) . '</td>'
-            . '<td class="r">' . ($j ? round($s / $j * 100) . '%' : '–') . '</td><td>' . ($b ? chip('bad', $b . ' failing') : chip('ok', 'OK')) . '</td><td>' . ($la !== '' ? e(ago($la)) : '–') . '</td><td style="min-width:260px">'
-            . '<form method="post" action="/app/admin/account" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px">' . csrf_field() . '<input type="hidden" name="account_id" value="' . $id . '">'
-            . '<input type="date" name="paid_until" value="' . e((string)$a['paid_until']) . '" aria-label="Paid until" style="width:150px;min-height:40px;padding:0 8px">'
-            . '<button class="btn ghost sm" name="do" value="set" type="submit">Save</button><button class="btn ghost sm" name="do" value="extend" type="submit">+30 days</button></form>'
-            . '<form method="post" action="/app/admin/account" style="display:flex;gap:6px;flex-wrap:wrap">' . csrf_field() . '<input type="hidden" name="account_id" value="' . $id . '">'
-            . ($a['status'] === 'suspended'
-                ? '<button class="btn ghost sm" name="do" value="resume" type="submit">Resume</button>'
-                : '<button class="btn danger sm" name="do" value="suspend" type="submit">Suspend</button>')
-            . '</form>';
-        $resets = '';
-        foreach ($users as $x) {
-            $resets .= '<form method="post" action="/app/admin/reset" style="margin-top:6px">' . csrf_field() . '<input type="hidden" name="user_id" value="' . $x['id'] . '"><button class="btn ghost sm" type="submit">Reset password</button></form>';
+        echo '<tr class="grp"><td colspan="5">' . e($title) . ' (' . count($list) . ')<span>' . e($hint) . '</span></td></tr>';
+        foreach ($list as $a) {
+            $id = (int)$a['id'];
+            $i = $a['plan'];
+            $j = (int)($st['jn'][$id] ?? 0);
+            $sent = (int)($st['sn'][$id] ?? 0);
+            $b = (int)($st['bad'][$id] ?? 0);
+            $la = max((string)($st['last'][$id] ?? ''), (string)($st['lastV'][$id] ?? ''));
+            $renewed = $i['renewed'] !== '' ? ymd_label($i['renewed']) : ($a['created_at'] ? to_local($a['created_at'], 'j M') : '–');
+            $resets = '';
+            foreach ($a['users'] as $x) {
+                $resets .= '<form method="post" action="/app/admin/reset">' . csrf_field() . '<input type="hidden" name="user_id" value="' . $x['id'] . '"><button class="btn ghost sm" type="submit">Reset password</button></form>';
+            }
+            echo '<tr><td>' . admin_client_emails($a) . ($a['plan_note'] ? '<div class="muted" style="font-size:12px;margin-top:4px">' . e($a['plan_note']) . '</div>' : '') . '</td>'
+                . '<td>' . plan_state_chip($i) . '</td>'
+                . '<td style="white-space:nowrap">' . ($i['end'] !== '' ? '<b>' . e(ymd_label($i['end'])) . '</b> <span class="muted" style="font-size:12px">' . e(plan_days_text($i)) . '</span>' : '–') . '<div class="muted" style="font-size:12px;margin-top:2px">renewed ' . e($renewed) . '</div></td>'
+                . '<td style="font-size:13px;white-space:nowrap">' . (int)($st['pgLive'][$id] ?? 0) . ' / ' . (int)($st['pgAll'][$id] ?? 0) . ' pages live · ' . number_format((int)($st['vis'][$id] ?? 0)) . ' visits · ' . number_format($j) . ' joins<br><span class="muted">'
+                . ($j ? round($sent / $j * 100) . '% sent to Meta' : 'no joins yet') . ' · ' . ($la !== '' ? 'active ' . e(ago($la)) : 'no activity') . '</span><div style="margin-top:6px">' . ($b ? chip('bad', $b . ' failing checks') : chip('ok', 'Checks OK')) . '</div></td>'
+                . '<td><div class="acts-cell">'
+                . '<div class="line">' . admin_extend_form($id, '/app/admin/clients', 'Extend +30 days')
+                . '<form method="post" action="/app/admin/account">' . csrf_field() . '<input type="hidden" name="account_id" value="' . $id . '"><input type="hidden" name="back" value="/app/admin/clients">'
+                . ($a['status'] === 'suspended'
+                    ? '<button class="btn ghost sm" name="do" value="resume" type="submit">Resume</button>'
+                    : '<button class="btn danger sm" name="do" value="suspend" type="submit">Suspend</button>') . '</form></div>'
+                . '<form method="post" action="/app/admin/account">' . csrf_field() . '<input type="hidden" name="account_id" value="' . $id . '"><input type="hidden" name="back" value="/app/admin/clients">'
+                . '<input type="date" name="paid_until" value="' . e($i['end']) . '" aria-label="Plan end date" style="width:150px;min-height:36px;padding:0 8px"><button class="btn ghost sm" name="do" value="set" type="submit">Set date</button></form>'
+                . '<div class="line">' . $resets . '</div></div></td></tr>';
         }
-        echo $resets . '</td></tr>';
     }
     echo '</tbody></table></div></div><div class="card" style="max-width:520px"><h2>Add a client</h2><form method="post" action="/app/admin/create">' . csrf_field()
         . '<div class="field"><label for="an">Business name</label><input id="an" name="account" type="text" required></div>'
         . '<div class="field"><label for="un">Their name</label><input id="un" name="name" type="text"></div>'
         . '<div class="field"><label for="ue">Login email</label><input id="ue" name="email" type="email" required></div>'
-        . '<div class="field"><label for="up">Paid until (optional)</label><input id="up" name="paid_until" type="date"></div>'
-        . '<button class="btn" type="submit">Create login</button><p class="help" style="margin-top:12px">The client accepts the Terms on their first login.</p></form></div>';
+        . '<div class="field"><label for="up">Plan ends on (optional)</label><input id="up" name="paid_until" type="date"><div class="help">Leave empty for no end date. For a paid month, pick the date 30 days from today.</div></div>'
+        . '<button class="btn" type="submit">Create login and email it</button><p class="help" style="margin-top:12px">The login details are emailed to the client. The client accepts the Terms on their first login.</p></form></div>';
+    layout_end();
+}
+
+function page_admin_emails(): void
+{
+    require_admin();
+    $rows = db_all('SELECT * FROM mail_log ORDER BY id DESC LIMIT 100');
+    layout_start('Emails', 'admin', admin_tabs('emails'));
+    $host = lp_setting('smtp_host');
+    echo '<div class="card"><h2 style="margin-top:0">Email settings</h2><p class="muted" style="margin:0 0 14px">JoinPath sends login details, renewals and plan reminders to clients from this mailbox. '
+        . ($host !== '' ? chip('ok', 'Mailbox connected') : chip('warn', 'Not set up: mail may land in spam or not send')) . '</p>'
+        . '<form method="post" action="/app/admin/mail">' . csrf_field() . '<div class="row2">'
+        . '<label>Mail server<input name="smtp_host" value="' . e($host) . '" placeholder="smtp.gmail.com"></label>'
+        . '<label>Port<input name="smtp_port" value="' . e(lp_setting('smtp_port') ?: '465') . '" inputmode="numeric"></label>'
+        . '<label>Mailbox email<input name="smtp_user" value="' . e(lp_setting('smtp_user')) . '" placeholder="you@example.com"></label>'
+        . '<label>Mailbox password<input name="smtp_pass" type="password" autocomplete="new-password" placeholder="' . (lp_setting('smtp_pass') !== '' ? 'Saved. Leave empty to keep it' : '') . '"></label>'
+        . '</div><div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="btn" type="submit" name="do" value="save">Save</button>'
+        . '<button class="btn ghost" type="submit" name="do" value="test">Save and send a test email to me</button></div></form></div>';
+    echo '<div class="card" style="padding-bottom:12px"><h2 style="margin-top:0">Email log</h2><p class="muted" style="margin:0 0 12px">Sent means the mail server accepted the email. It does not prove the inbox received it. For that, use Track Delivery in cPanel.</p><div class="scroll"><table style="min-width:720px"><thead><tr><th>When</th><th>To</th><th>Subject</th><th>Result</th></tr></thead><tbody>';
+    if (!$rows) {
+        echo '<tr><td colspan="4" class="muted">No emails yet.</td></tr>';
+    }
+    foreach ($rows as $r) {
+        echo '<tr><td style="white-space:nowrap">' . e(to_local($r['created_at'], 'd M, H:i')) . '</td><td class="mono" style="font-size:13px">' . e($r['to_email']) . '</td><td>' . e($r['subject']) . '</td><td>'
+            . ((int)$r['ok'] ? chip('ok', 'Sent') : chip('bad', 'Failed') . '<div class="muted" style="font-size:12px;margin-top:4px;max-width:320px">' . e($r['error']) . '</div>') . '</td></tr>';
+    }
+    echo '</tbody></table></div></div>';
     layout_end();
 }
 
@@ -257,16 +374,6 @@ function page_admin_reports(): void
         echo '</td></tr>';
     }
     echo '</tbody></table></div></div>';
-    $host = lp_setting('smtp_host');
-    echo '<div class="card"><h2 style="margin-top:0">Email settings</h2><p class="muted" style="margin:0 0 14px">Login details are emailed to clients from a mailbox you create in cPanel (Email Accounts). '
-        . ($host !== '' ? chip('ok', 'Mailbox connected') : chip('warn', 'Not set up: mail may land in spam or not send')) . '</p>'
-        . '<form method="post" action="/app/admin/mail">' . csrf_field() . '<div class="row2">'
-        . '<label>Mail server<input name="smtp_host" value="' . e($host) . '" placeholder="mail.dreamgrowthtrack.com"></label>'
-        . '<label>Port<input name="smtp_port" value="' . e(lp_setting('smtp_port') ?: '465') . '" inputmode="numeric"></label>'
-        . '<label>Mailbox email<input name="smtp_user" value="' . e(lp_setting('smtp_user')) . '" placeholder="hello@dreamgrowthtrack.com"></label>'
-        . '<label>Mailbox password<input name="smtp_pass" type="password" autocomplete="new-password" placeholder="' . (lp_setting('smtp_pass') !== '' ? 'Saved. Leave empty to keep it' : '') . '"></label>'
-        . '</div><div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="btn" type="submit" name="do" value="save">Save</button>'
-        . '<button class="btn ghost" type="submit" name="do" value="test">Save and send a test email to me</button></div></form></div>';
     layout_end();
 }
 
@@ -289,7 +396,7 @@ function do_admin_mail(): void
     } else {
         flash('ok', 'Email settings saved.');
     }
-    redirect('/app/admin/requests');
+    redirect('/app/admin/emails');
 }
 
 function valid_ymd(string $s): bool
@@ -305,19 +412,21 @@ function do_admin_create(): void
     $email = strtolower(trim((string)($_POST['email'] ?? '')));
     if ($acct === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         flash('bad', 'Enter a business name and a valid email.');
-        redirect('/app/admin');
+        redirect('/app/admin/clients');
     }
     if (db_one('SELECT id FROM users WHERE email=?', [$email])) {
         flash('bad', 'That email already has a login.');
-        redirect('/app/admin');
+        redirect('/app/admin/clients');
     }
     $pw = temp_password();
     $paid = trim((string)($_POST['paid_until'] ?? ''));
-    $aid = db_insert('accounts', ['name' => $acct, 'status' => 'active', 'paid_until' => valid_ymd($paid) ? $paid : null, 'created_at' => now_utc()]);
-    db_insert('users', ['account_id' => $aid, 'email' => $email, 'name' => clip(trim((string)($_POST['name'] ?? '')), 110),
+    $aid = db_insert('accounts', ['name' => $acct, 'status' => 'active', 'paid_until' => valid_ymd($paid) ? $paid : null, 'renewed_at' => valid_ymd($paid) ? local_today() : null, 'created_at' => now_utc()]);
+    $uname = clip(trim((string)($_POST['name'] ?? '')), 110);
+    db_insert('users', ['account_id' => $aid, 'email' => $email, 'name' => $uname,
         'password_hash' => password_hash($pw, PASSWORD_DEFAULT), 'is_admin' => 0, 'lang' => 'en', 'created_at' => now_utc()]);
-    $_SESSION['new_cred'] = ['email' => $email, 'password' => $pw];
-    redirect('/app/admin');
+    $sent = plan_mail_welcome($uname, $email, $pw, valid_ymd($paid) ? $paid : '');
+    $_SESSION['new_cred'] = ['email' => $email, 'password' => $pw, 'mailed' => $sent ? 1 : 0];
+    redirect('/app/admin/clients');
 }
 
 function do_admin_reset(): void
@@ -327,12 +436,12 @@ function do_admin_reset(): void
     $uid = (int)($_POST['user_id'] ?? 0);
     $x = db_one('SELECT * FROM users WHERE id=?', [$uid]);
     if (!$x) {
-        redirect('/app/admin');
+        redirect('/app/admin/clients');
     }
     $pw = temp_password();
     db_update('users', $uid, ['password_hash' => password_hash($pw, PASSWORD_DEFAULT)]);
     $_SESSION['new_cred'] = ['email' => $x['email'], 'password' => $pw];
-    redirect('/app/admin');
+    redirect('/app/admin/clients');
 }
 
 function do_admin_account(): void
@@ -343,18 +452,20 @@ function do_admin_account(): void
     $a = db_one('SELECT * FROM accounts WHERE id=?', [$id]);
     if (!$a || db_one('SELECT id FROM users WHERE account_id=? AND is_admin=1', [$id])) {
         flash('bad', 'Account not found.');
-        redirect('/app/admin');
+        redirect(admin_back());
     }
     $do = (string)($_POST['do'] ?? '');
     if ($do === 'set') {
         $d = trim((string)($_POST['paid_until'] ?? ''));
-        db_update('accounts', $id, ['paid_until' => valid_ymd($d) ? $d : null]);
+        db_update('accounts', $id, ['paid_until' => valid_ymd($d) ? $d : null, 'reminded_for' => null]);
         flash('ok', 'Paid-until date saved.');
     } elseif ($do === 'extend') {
-        $base = (!empty($a['paid_until']) && $a['paid_until'] >= local_today()) ? $a['paid_until'] : local_today();
-        $new = gmdate('Y-m-d', strtotime($base . ' 12:00:00 UTC') + 30 * 86400);
-        db_update('accounts', $id, ['paid_until' => $new]);
-        flash('ok', 'Extended to ' . ymd_label($new) . '.');
+        $new = plan_extend($id);
+        $sent = 0;
+        foreach (db_all('SELECT name,email FROM users WHERE account_id=? AND is_admin=0', [$id]) as $x) {
+            $sent += plan_mail_renewed((string)$x['name'], (string)$x['email'], $new) ? 1 : 0;
+        }
+        flash('ok', $a['name'] . ' is extended to ' . ymd_label($new) . '. ' . ($sent ? 'The client was emailed.' : 'The email could not be sent, please tell the client yourself.'));
     } elseif ($do === 'suspend') {
         db_update('accounts', $id, ['status' => 'suspended']);
         flash('ok', $a['name'] . ' is suspended. Their pages stop loading.');
@@ -362,7 +473,7 @@ function do_admin_account(): void
         db_update('accounts', $id, ['status' => 'active']);
         flash('ok', $a['name'] . ' is active again.');
     }
-    redirect('/app/admin');
+    redirect(admin_back());
 }
 
 function do_admin_page(): void
@@ -457,11 +568,8 @@ function do_admin_request(): void
     $existing = db_one('SELECT u.account_id, a.paid_until FROM users u JOIN accounts a ON a.id=u.account_id WHERE u.email=? AND u.is_admin=0', [$r['email']]);
     if ($existing) {
         $aid = (int)$existing['account_id'];
-        $base = (!empty($existing['paid_until']) && $existing['paid_until'] >= local_today()) ? $existing['paid_until'] : local_today();
-        $new = gmdate('Y-m-d', strtotime($base . ' 12:00:00 UTC') + 30 * 86400);
-        db_update('accounts', $aid, ['paid_until' => $new, 'status' => 'active']);
-        $sent = lp_mail($r['email'], 'JoinPath renewed until ' . ymd_label($new),
-            "Hi " . ($r['name'] !== '' ? $r['name'] : 'there') . ",\n\nThank you. Your JoinPath plan is renewed until " . ymd_label($new) . ".\n\nLog in: " . rtrim((string)cfg('app_url', ''), '/') . "/app\nUse your existing password.\n\nNeed help? Reply to this email or write to " . support_email() . ".\n\nJoinPath by Dream Growth Agency", support_email());
+        $new = plan_extend($aid);
+        $sent = plan_mail_renewed((string)$r['name'], (string)$r['email'], $new);
         flash('ok', 'Renewed until ' . ymd_label($new) . '. ' . ($sent ? 'Confirmation emailed to the client.' : 'Email could not be sent, please tell the client yourself.'));
     } elseif (db_one('SELECT id FROM users WHERE email=?', [$r['email']])) {
         flash('bad', 'That email belongs to an admin login. Dismiss this request.');
@@ -469,13 +577,12 @@ function do_admin_request(): void
     } else {
         $pw = temp_password();
         $paid = gmdate('Y-m-d', strtotime(local_today() . ' 12:00:00 UTC') + 30 * 86400);
-        $aid = db_insert('accounts', ['name' => $r['business'] !== '' ? $r['business'] : ($r['name'] !== '' ? $r['name'] : $r['email']), 'status' => 'active', 'paid_until' => $paid, 'created_at' => now_utc()]);
+        $aid = db_insert('accounts', ['name' => $r['business'] !== '' ? $r['business'] : ($r['name'] !== '' ? $r['name'] : $r['email']), 'status' => 'active', 'paid_until' => $paid, 'renewed_at' => local_today(), 'created_at' => now_utc()]);
         db_insert('users', ['account_id' => $aid, 'email' => $r['email'], 'name' => clip((string)$r['name'], 110),
             'password_hash' => password_hash($pw, PASSWORD_DEFAULT), 'is_admin' => 0, 'lang' => 'en', 'created_at' => now_utc()]);
         $_SESSION['new_cred'] = ['email' => $r['email'], 'password' => $pw];
         db_update('signup_requests', (int)$r['id'], ['status' => 'created', 'account_id' => $aid, 'handled_at' => now_utc()]);
-        $sent = lp_mail($r['email'], 'Your JoinPath login',
-            "Hi " . ($r['name'] !== '' ? $r['name'] : 'there') . ",\n\nThank you for your payment. Your JoinPath account is ready (active until " . ymd_label($paid) . ").\n\nLog in: " . rtrim((string)cfg('app_url', ''), '/') . "/app\nEmail: " . $r['email'] . "\nTemporary password: " . $pw . "\n\nPlease change your password after you log in (Account page).\n\nNeed help? Reply to this email or write to " . support_email() . ".\n\nJoinPath by Dream Growth Agency", support_email());
+        $sent = plan_mail_welcome((string)$r['name'], (string)$r['email'], $pw, $paid);
         $_SESSION['new_cred']['mailed'] = $sent ? 1 : 0;
         redirect('/app/admin');
     }

@@ -151,3 +151,25 @@ td.r,th.r{text-align:right}
 }
 @media (max-width:700px){.top h1{font-size:24px}.hero .hv{font-size:52px}}
 @media (prefers-reduced-motion:reduce){.btn{transition:none}}
+
+/* plan + billing */
+.flash a.btn{text-decoration:none}
+.side .who .planline{margin-top:8px;align-self:flex-start;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--line);color:var(--muted)}
+.side .who .planline.expiring,.side .who .planline.grace{color:var(--c-click);border-color:color-mix(in srgb,var(--c-click) 45%,var(--line))}
+.side .who .planline.paused{color:var(--c-bad);border-color:color-mix(in srgb,var(--c-bad) 45%,var(--line))}
+.kv{display:grid;grid-template-columns:130px 1fr;gap:8px 16px;margin:0 0 16px}
+.kv dt{color:var(--muted)}.kv dd{margin:0}
+tr.grp td{background:color-mix(in srgb,var(--text) 4%,var(--surface));font-weight:600;font-size:13px;padding-top:10px;padding-bottom:10px}
+tr.grp td span{font-weight:500;color:var(--muted);margin-left:8px}
+.acts-cell{display:flex;flex-direction:column;gap:6px;min-width:250px}
+.acts-cell form{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0}
+.attn{display:grid;gap:10px}
+.attn .row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:10px}
+.attn .row .t{display:flex;flex-direction:column;gap:2px}
+.attn .row .t small{color:var(--muted)}
+.empty-ok{color:var(--muted);padding:6px 2px}
+h2.sec{font-size:13px;color:var(--muted);font-weight:600;margin:26px 0 10px;letter-spacing:.2px}
+h2.sec:first-of-type{margin-top:6px}
+.acts-cell{min-width:280px}
+.acts-cell .line{display:flex;gap:6px;flex-wrap:wrap}
+.acts-cell .line form{margin:0}

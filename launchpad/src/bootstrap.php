@@ -339,6 +339,6 @@ function rate_hit(string $key, int $limit, int $windowSec): bool
 }
 
 /* ---------- loaders ---------- */
-foreach (['telegram', 'meta', 'health', 'templates', 'policy', 'home', 'migrate', 'tracker', 'webhook'] as $m) {
+foreach (['telegram', 'meta', 'health', 'templates', 'policy', 'plan', 'home', 'migrate', 'tracker', 'webhook'] as $m) {
     require_once LP_SRC . '/' . $m . '.php';
 }

@@ -45,7 +45,7 @@ function current_user(): ?array
     static $u = false;
     if ($u === false) {
         $id = (int)($_SESSION['uid'] ?? 0);
-        $u = $id ? db_one('SELECT u.*, a.name AS account_name, a.status AS account_status, a.paid_until FROM users u JOIN accounts a ON a.id=u.account_id WHERE u.id=?', [$id]) : null;
+        $u = $id ? db_one('SELECT u.*, a.name AS account_name, a.status AS account_status, a.paid_until, a.renewed_at FROM users u JOIN accounts a ON a.id=u.account_id WHERE u.id=?', [$id]) : null;
     }
     return $u;
 }
@@ -143,18 +143,39 @@ function layout_start(string $title, string $active = '', string $topRight = '')
         . '<title>' . e($title) . ' · JoinPath</title><meta name="robots" content="noindex">'
         . '<script>try{document.documentElement.setAttribute(\'data-theme\',localStorage.getItem(\'jp_theme\')||\'dark\')}catch(e){document.documentElement.setAttribute(\'data-theme\',\'dark\')}</script>'
         . '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&display=swap">'
-        . '<link rel="stylesheet" href="/assets/app.css?v=3"></head><body><div class="shell"><aside class="side">'
+        . '<link rel="stylesheet" href="/assets/app.css?v=4"></head><body><div class="shell"><aside class="side">'
         . '<div class="logo"><span class="logo-mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18c6 0 4-12 16-12M15 6h5v5"/></svg></span><span class="h" style="font-size:21px">JoinPath</span></div>';
     foreach ($nav as [$key, $label, $ic, $href]) {
         echo '<a class="nav' . ($key === $active ? ' on' : '') . '" href="' . $href . '">' . icon($ic) . e($label) . '</a>';
     }
-    echo '<div class="who"><b>' . e($u['account_name']) . '</b><span>' . e($u['email']) . '</span><div class="acts">'
+    $plan = $u['is_admin'] ? null : plan_info(['status' => $u['account_status'] ?? 'active', 'paid_until' => $u['paid_until'] ?? null, 'renewed_at' => $u['renewed_at'] ?? null]);
+    echo '<div class="who"><b>' . e($u['account_name']) . '</b><span>' . e($u['email']) . '</span>'
+        . ($plan && $plan['state'] !== 'none' && $plan['state'] !== 'suspended' ? '<a class="planline ' . e($plan['state']) . '" href="/app/account">Plan · ' . e($plan['left'] >= 0 ? ($plan['left'] === 0 ? 'ends today' : $plan['left'] . ' days left') : 'ended') . '</a>' : '')
+        . '<div class="acts">'
         . '<button class="btn ghost sm" type="button" id="jpt" aria-label="Switch between dark and light theme"></button>'
         . '<form method="post" action="/logout">' . csrf_field() . '<button class="btn ghost sm" type="submit">Log out</button></form></div></div></aside>'
         . '<script>(function(){var b=document.getElementById("jpt"),h=document.documentElement;function s(){b.textContent=h.getAttribute("data-theme")==="dark"?"Light":"Dark"}s();b.onclick=function(){var t=h.getAttribute("data-theme")==="dark"?"light":"dark";h.setAttribute("data-theme",t);try{localStorage.setItem("jp_theme",t)}catch(e){}s()}})()</script>'
         . '<main class="main"><div class="top"><h1>' . e($title) . '</h1><div>' . $topRight . '</div></div>'
         . (($u['account_status'] ?? '') === 'suspended' ? '<div class="flash bad" role="alert">Your account is suspended and your pages are offline. Write to ' . e(support_email()) . ' to sort this out.</div>' : '')
+        . plan_banner_html($plan)
         . flash_html();
+}
+
+function plan_banner_html(?array $p): string
+{
+    if (!$p || !in_array($p['state'], ['expiring', 'grace', 'paused'], true)) {
+        return '';
+    }
+    $end = ymd_label($p['end']);
+    $btn = ' <a class="btn sm" style="margin-left:8px" href="' . e(buy_url()) . '" target="_blank" rel="noopener">Renew plan</a>';
+    if ($p['state'] === 'expiring') {
+        $t = $p['left'] === 0 ? 'Your plan ends today (' . $end . ').' : 'Your plan ends on ' . $end . ' (' . $p['left'] . ($p['left'] === 1 ? ' day' : ' days') . ' left).';
+        return '<div class="flash warn" role="status"><strong>' . $t . '</strong> Renew to keep your pages online. After paying, fill the short form on the page you land on.' . $btn . '</div>';
+    }
+    if ($p['state'] === 'grace') {
+        return '<div class="flash bad" role="alert"><strong>Your plan ended on ' . $end . '.</strong> Your pages stay online until ' . ymd_label($p['grace_end']) . '. Renew now to avoid downtime.' . $btn . '</div>';
+    }
+    return '<div class="flash bad" role="alert"><strong>Your plan ended on ' . $end . ' and your pages are offline.</strong> Renew to switch them back on. Your data is safe.' . $btn . '</div>';
 }
 
 function layout_end(): void

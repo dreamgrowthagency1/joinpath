@@ -44,6 +44,13 @@ function lp_migrate(): void
         4 => [
             'ALTER TABLE pages ADD COLUMN event_on VARCHAR(8) NOT NULL DEFAULT \'join\'',
         ],
+        5 => [
+            'ALTER TABLE accounts ADD COLUMN renewed_at DATE NULL',
+            'ALTER TABLE accounts ADD COLUMN reminded_for DATE NULL',
+            'CREATE TABLE IF NOT EXISTS mail_log (id ' . $pk . ', to_email VARCHAR(190) NOT NULL, subject VARCHAR(190) NOT NULL DEFAULT \'\', ok TINYINT NOT NULL DEFAULT 0, '
+                . 'error VARCHAR(255) NOT NULL DEFAULT \'\', created_at DATETIME NOT NULL)' . $tail,
+            'CREATE INDEX ix_maillog_created ON mail_log (created_at)',
+        ],
     ];
     foreach ($steps as $n => $sqls) {
         if ($n <= $v) {

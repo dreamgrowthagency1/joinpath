@@ -100,6 +100,8 @@ function app_main(): void
         ['GET', '#^/app/admin/requests$#', 'page_admin_requests'],
         ['POST', '#^/app/admin/request$#', 'do_admin_request'],
         ['POST', '#^/app/admin/mail$#', 'do_admin_mail'],
+        ['GET', '#^/app/admin/clients$#', 'page_admin_clients'],
+        ['GET', '#^/app/admin/emails$#', 'page_admin_emails'],
         ['POST', '#^/app/admin/create$#', 'do_admin_create'],
         ['POST', '#^/app/admin/reset$#', 'do_admin_reset'],
         ['POST', '#^/app/admin/account$#', 'do_admin_account'],
@@ -731,6 +733,17 @@ function page_account(): void
 {
     $u = require_login();
     layout_start('Account', 'account');
+    if (!$u['is_admin']) {
+        $pi = plan_info(['status' => $u['account_status'] ?? 'active', 'paid_until' => $u['paid_until'] ?? null, 'renewed_at' => $u['renewed_at'] ?? null]);
+        if ($pi['state'] !== 'none') {
+            echo '<div class="card" style="max-width:520px"><h2>Your plan</h2><div style="margin-bottom:12px">' . plan_state_chip($pi) . '</div>'
+                . '<dl class="kv"><dt>Last renewed</dt><dd>' . e($pi['renewed'] !== '' ? ymd_label($pi['renewed']) . ' ' . date('Y', strtotime($pi['renewed'] . ' 12:00:00 UTC')) : '–') . '</dd>'
+                . '<dt>Plan ends</dt><dd>' . e($pi['end'] !== '' ? ymd_label($pi['end']) . ' ' . date('Y', strtotime($pi['end'] . ' 12:00:00 UTC')) : '–') . ' · ' . e(plan_days_text($pi)) . '</dd>'
+                . '<dt>After it ends</dt><dd>Pages stay online for ' . LP_GRACE_DAYS . ' more days, then go offline until you renew. Your data is kept.</dd></dl>'
+                . '<a class="btn" href="' . e(buy_url()) . '" target="_blank" rel="noopener">Renew plan</a>'
+                . '<p class="help" style="margin-top:12px">After you pay, fill the short form on the page you land on. We check the payment and extend your plan, usually the same day.</p></div>';
+        }
+    }
     echo '<div class="card" style="max-width:520px"><h2>Change password</h2><form method="post" action="/app/account">' . csrf_field()
         . '<div class="field"><label for="cur">Current password</label><input id="cur" name="current" type="password" autocomplete="current-password" required></div>'
         . '<div class="field"><label for="new">New password</label><input id="new" name="new" type="password" autocomplete="new-password" minlength="10" required><div class="help">At least 10 characters.</div></div>'

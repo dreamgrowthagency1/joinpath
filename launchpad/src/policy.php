@@ -126,6 +126,17 @@ function lp_smtp_send(string $host, int $port, string $user, string $pass, strin
 /** Best-effort email. Uses the SMTP settings from Admin > Requests when saved, else PHP mail(). */
 function lp_mail(string $to, string $subject, string $body, string $replyTo = ''): bool
 {
+    $ok = lp_mail_send($to, $subject, $body, $replyTo);
+    try {
+        db_insert('mail_log', ['to_email' => clip($to, 190), 'subject' => clip($subject, 190), 'ok' => $ok ? 1 : 0, 'error' => $ok ? '' : clip(lp_mail_error(), 250), 'created_at' => now_utc()]);
+    } catch (Throwable $e) {
+        // logging must never block email
+    }
+    return $ok;
+}
+
+function lp_mail_send(string $to, string $subject, string $body, string $replyTo = ''): bool
+{
     $subject = str_replace(["\r", "\n"], ' ', $subject);
     $replyTo = filter_var($replyTo, FILTER_VALIDATE_EMAIL) ? $replyTo : '';
     lp_mail_error('');

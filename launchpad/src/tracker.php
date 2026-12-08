@@ -15,7 +15,7 @@ function page_by_slug(string $slug): ?array
     if (!preg_match('/^[a-z0-9][a-z0-9-]{1,38}$/', $slug)) {
         return null;
     }
-    return db_one('SELECT p.*, a.status AS account_status FROM pages p JOIN accounts a ON a.id=p.account_id WHERE p.slug=?', [$slug]);
+    return db_one('SELECT p.*, a.status AS account_status, a.paid_until AS account_paid_until FROM pages p JOIN accounts a ON a.id=p.account_id WHERE p.slug=?', [$slug]);
 }
 
 function valid_pixel_id(string $id): bool
@@ -326,7 +326,7 @@ function lp_pages_main(): void
         echo '<!doctype html><title>Not found</title><p style="font-family:sans-serif;padding:40px">This page does not exist.</p>';
         return;
     }
-    if (($page['account_status'] ?? 'active') === 'suspended') {
+    if (!plan_info(['status' => $page['account_status'] ?? 'active', 'paid_until' => $page['account_paid_until'] ?? null])['online']) {
         http_response_code(404);
         header('Content-Type: text/html; charset=utf-8');
         echo '<!doctype html><title>Not available</title><p style="font-family:sans-serif;padding:40px">This page is not available right now.</p>';
