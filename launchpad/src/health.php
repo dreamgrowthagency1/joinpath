@@ -87,7 +87,7 @@ function health_run_all(array $page): array
         $w = tg_webhook_info($token);
         if (!$w['ok']) {
             $out['webhook'] = ['bad', 'Telegram says: ' . $w['error']];
-        } elseif (($w['result']['url'] ?? '') !== page_webhook_url($page)) {
+        } elseif (($w['result']['url'] ?? '') !== page_webhook_url($page) && !lp_sibling_webhook($page, (string)($w['result']['url'] ?? ''))) {
             $out['webhook'] = ['bad', 'Webhook is not set to JoinPath. Save the page to reconnect.'];
         } elseif (!empty($w['result']['last_error_message']) && (time() - (int)($w['result']['last_error_date'] ?? 0)) < 3600) {
             $out['webhook'] = ['bad', 'Telegram could not deliver: ' . clip((string)$w['result']['last_error_message'], 120)];
@@ -141,4 +141,15 @@ function health_send_test_event(array $page): array
     ]);
     $res['event_id'] = $eventId;
     return $res;
+}
+
+/** True when the webhook points to another page of the same account that uses the same bot (duplicated pages). */
+function lp_sibling_webhook(array $page, string $url): bool
+{
+    foreach (db_all('SELECT * FROM pages WHERE account_id=? AND bot_id=? AND id<>?', [$page['account_id'], $page['bot_id'], $page['id']]) as $s) {
+        if (page_webhook_url($s) === $url) {
+            return true;
+        }
+    }
+    return false;
 }

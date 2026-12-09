@@ -135,6 +135,24 @@ function process_update(array $page, array $u): int
     return $matched ? $joinId : 0;
 }
 
+/**
+ * A bot has one webhook. When two pages of the same account share a bot (a duplicated page),
+ * Telegram sends every update to one of them. Pass the update to the page that created the invite link.
+ */
+function lp_route_page(array $page, array $u): array
+{
+    $link = (string)($u['chat_member']['invite_link']['invite_link'] ?? $u['chat_join_request']['invite_link']['invite_link'] ?? '');
+    if ($link === '') {
+        return $page;
+    }
+    $owner = db_one('SELECT p.* FROM invite_links l JOIN pages p ON p.id=l.page_id WHERE l.link=?', [clip($link, 190)]);
+    if ($owner && (int)$owner['id'] !== (int)$page['id'] && (int)$owner['account_id'] === (int)$page['account_id']
+        && (int)$owner['bot_id'] === (int)$page['bot_id']) {
+        return $owner;
+    }
+    return $page;
+}
+
 function lp_webhook(int $pageId, string $key): void
 {
     $page = db_one('SELECT * FROM pages WHERE id=?', [$pageId]);
@@ -148,6 +166,8 @@ function lp_webhook(int $pageId, string $key): void
         return;
     }
     $u = request_json();
+    $page = lp_route_page($page, $u);
+    $pageId = (int)$page['id'];
     db_update('pages', $pageId, ['last_webhook_at' => now_utc()]);
     $joinId = 0;
     try {

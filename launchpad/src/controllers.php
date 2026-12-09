@@ -323,10 +323,23 @@ function page_pages(): void
         $url = 'https://' . $p['slug'] . '.' . cfg('pages_domain', 'joinpath.in');
         $st = ['live' => ['ok', 'Live'], 'draft' => ['mute', 'Draft'], 'paused' => ['warn', 'Paused']][$p['status']] ?? ['mute', $p['status']];
         echo '<tr><td style="font-weight:600">' . e($p['name']) . '</td><td><a class="mono" href="' . e($url) . '" target="_blank" rel="noopener">' . e($p['slug'] . '.' . cfg('pages_domain')) . '</a></td><td>'
-            . chip($st[0], $st[1]) . '</td><td>' . e($p['chat_title'] ?: 'Not connected') . '</td><td class="r"><a class="btn ghost sm" href="/app/pages/' . $p['id'] . '">Edit</a></td></tr>';
+            . chip($st[0], $st[1]) . '</td><td>' . e($p['chat_title'] ?: 'Not connected') . '</td><td class="r"><a class="btn ghost sm" href="/app/pages/' . $p['id'] . '">Edit</a> <a class="btn ghost sm" href="/app/pages/new?copy=' . $p['id'] . '">Duplicate</a></td></tr>';
     }
     echo '</tbody></table></div></div>';
     layout_end();
+}
+
+/** Suggest a free address for a copy: name-2, name-3 ... */
+function lp_free_slug(string $slug): string
+{
+    $base = preg_replace('/-\d+$/', '', $slug);
+    for ($i = 2; $i < 100; $i++) {
+        $try = substr($base, 0, 26) . '-' . $i;
+        if (!db_one('SELECT id FROM pages WHERE slug=?', [$try]) && !in_array($try, RESERVED_SLUGS, true)) {
+            return $try;
+        }
+    }
+    return '';
 }
 
 function page_page_form(int $id = 0): void
@@ -343,6 +356,24 @@ function page_page_form(int $id = 0): void
     }
     $old = $_SESSION['form_old'] ?? null;
     unset($_SESSION['form_old']);
+    // Duplicate: open the new-page form prefilled from an existing page of this account
+    $src = null;
+    $copyId = 0;
+    if (!$page) {
+        $copyId = (int)($_POST['copy_from'] ?? $_GET['copy'] ?? ($old['copy_from'] ?? 0));
+        $src = $copyId ? own_page($u, $copyId) : null;
+        if (!$src) {
+            $copyId = 0;
+        } elseif (!is_array($old)) {
+            $old = [];
+            foreach (['pixel_id', 'test_event_code', 'event_name', 'chat_ref', 'event_on', 'join_mode', 'template', 'custom_html'] as $k) {
+                $old[$k] = (string)($src[$k] ?? '');
+            }
+            $old['name'] = clip((string)$src['name'], 140) . ' copy';
+            $old['slug'] = lp_free_slug((string)$src['slug']);
+            $old['status'] = 'draft';
+        }
+    }
     $g = function (string $k, $def = '') use ($page, $old) {
         if (is_array($old) && array_key_exists($k, $old)) {
             return $old[$k];
@@ -352,7 +383,7 @@ function page_page_form(int $id = 0): void
         }
         return $def;
     };
-    $c = $page ? page_content($page) : page_content(['content_json' => '']);
+    $c = $page ? page_content($page) : page_content(['content_json' => $src['content_json'] ?? '']);
     if (is_array($old)) {
         foreach (['layout', 'headline', 'sub', 'badge', 'bullets', 'button', 'join_link', 'note', 'members', 'accent', 'footer'] as $k) {
             if (isset($old[$k])) {
@@ -361,14 +392,17 @@ function page_page_form(int $id = 0): void
         }
     }
     $domain = (string)cfg('pages_domain', 'joinpath.in');
-    layout_start($page ? 'Edit page' : 'Add a page', 'pages');
+    layout_start($page ? 'Edit page' : ($src ? 'Duplicate page' : 'Add a page'), 'pages');
+    if ($src) {
+        echo '<div class="flash info" style="margin-bottom:16px"><b>Copy of ' . e($src['name']) . '.</b> Design, Pixel and Telegram settings are copied. Change what you need, pick a new address and save. The copy starts as a draft.</div>';
+    }
     $act = $page ? '/app/pages/' . $page['id'] : '/app/pages/new';
     $field = function (string $label, string $name, string $val, string $help = '', string $type = 'text', bool $mono = false, string $ph = '', bool $req = false) {
         return '<div class="field"><label for="f_' . $name . '">' . e($label) . '</label><input id="f_' . $name . '" name="' . $name . '" type="' . $type . '" value="' . e($val) . '"'
             . ($mono ? ' class="mono"' : '') . ($ph !== '' ? ' placeholder="' . e($ph) . '"' : '') . ($req ? ' required' : '') . ' autocomplete="off">'
             . ($help !== '' ? '<div class="help">' . $help . '</div>' : '') . '</div>';
     };
-    echo '<form method="post" action="' . $act . '" enctype="multipart/form-data" id="pageform">' . csrf_field() . '<div class="split"><div class="a">';
+    echo '<form method="post" action="' . $act . '" enctype="multipart/form-data" id="pageform">' . csrf_field() . ($src ? '<input type="hidden" name="copy_from" value="' . $copyId . '">' : '') . '<div class="split"><div class="a">';
 
     echo '<div class="card"><h2>Basics</h2>' . $field('Page name', 'name', (string)$g('name'), '', 'text', false, '', true);
     if ($page) {
@@ -385,9 +419,9 @@ function page_page_form(int $id = 0): void
 
     echo '<div class="card"><h2>Connect Meta</h2><p class="muted" style="margin-top:-8px">Your Pixel receives the joins.</p>'
         . $field('Pixel ID', 'pixel_id', (string)$g('pixel_id'), 'Events Manager, Data sources, your Pixel.', 'text', true, '1234567890123456');
-    $hasTok = $page && $page['capi_token_enc'];
+    $hasTok = ($page && $page['capi_token_enc']) || ($src && $src['capi_token_enc']);
     echo '<div class="field"><label for="f_capi_token">Conversions API access token</label><input id="f_capi_token" name="capi_token" type="password" class="mono" autocomplete="new-password" placeholder="' . ($hasTok ? 'Saved. Paste a new one to replace it' : 'Paste the token') . '">'
-        . '<div class="help">Events Manager, Settings, Conversions API, Generate access token. Stored encrypted and never shown again.</div></div>'
+        . '<div class="help">Events Manager, Settings, Conversions API, Generate access token. Stored encrypted and never shown again.' . ($src ? ' The token of the original page is copied unless you paste a new one.' : '') . '</div></div>'
         . $field('Test event code (optional)', 'test_event_code', (string)$g('test_event_code'), 'Events Manager, Test events. Needed for the "Send test event" button.', 'text', true, 'TEST12345')
         . '<div class="field"><label for="f_event_name">Event sent to Meta on each join</label><input id="f_event_name" name="event_name" type="text" class="mono" value="' . e((string)$g('event_name', 'Lead')) . '" list="evlist">'
         . '<datalist id="evlist"><option value="Lead"><option value="Subscribe"><option value="CompleteRegistration"><option value="Contact"></datalist>'
@@ -395,8 +429,9 @@ function page_page_form(int $id = 0): void
 
     echo '</div><div class="b">';
     echo '<div class="card"><h2>Connect Telegram</h2><p class="muted" style="margin-top:-8px">Your bot watches for joins.</p>';
-    $hasBot = $page && $page['bot_token_enc'];
-    echo '<div class="field"><label for="f_bot_token">Bot token</label><input id="f_bot_token" name="bot_token" type="password" class="mono" autocomplete="new-password" placeholder="' . ($hasBot ? 'Saved' . ($page['bot_username'] ? ' for @' . $page['bot_username'] : '') . '. Paste a new one to replace it' : 'Paste the token from BotFather') . '">'
+    $hasBot = ($page && $page['bot_token_enc']) || ($src && $src['bot_token_enc']);
+    $botUser = $page ? ($page['bot_username'] ?? '') : ($src['bot_username'] ?? '');
+    echo '<div class="field"><label for="f_bot_token">Bot token</label><input id="f_bot_token" name="bot_token" type="password" class="mono" autocomplete="new-password" placeholder="' . ($hasBot ? ($src ? 'Copied' : 'Saved') . ($botUser ? ' for @' . $botUser : '') . '. Paste a new one to replace it' : 'Paste the token from BotFather') . '">'
         . '<div class="help">Create a bot in BotFather and paste its token. Stored encrypted.</div></div>'
         . $field('Channel or group', 'chat_ref', (string)$g('chat_ref'), 'Use @channelname. For a private channel, leave this empty, add the bot as admin and we detect it.' . ($page && $page['chat_title'] ? ' Connected: <strong>' . e($page['chat_title']) . '</strong>' : ''), 'text', false, '@yourchannel')
         . '<div class="help">The bot must be an admin with permission to invite users via link.</div></div>';
@@ -417,6 +452,7 @@ function page_page_form(int $id = 0): void
     echo '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:24px"><button class="btn" type="submit">Save</button>';
     if ($page) {
         echo '<a class="btn ghost" href="/app/health?page=' . $page['id'] . '">Health check</a>';
+        echo '<a class="btn ghost" href="/app/pages/new?copy=' . $page['id'] . '">Duplicate</a>';
         if ($page['status'] === 'live') {
             echo '<a class="btn ghost" target="_blank" rel="noopener" href="' . e('https://' . $page['slug'] . '.' . $domain) . '">View page</a>';
         }
@@ -437,6 +473,7 @@ function do_page_save(int $id = 0): void
             return;
         }
     }
+    $src = (!$page && !empty($_POST['copy_from'])) ? own_page($u, (int)$_POST['copy_from']) : null;
     $p = fn(string $k) => trim((string)($_POST[$k] ?? ''));
     $prevRef = $page ? (string)$page['chat_ref'] : '';
     $errors = [];
@@ -490,7 +527,7 @@ function do_page_save(int $id = 0): void
             flash('bad', $er);
         }
         $_SESSION['form_old'] = $_POST;
-        redirect($page ? '/app/pages/' . $page['id'] : '/app/pages/new');
+        redirect($page ? '/app/pages/' . $page['id'] : '/app/pages/new' . ($src ? '?copy=' . (int)$src['id'] : ''));
     }
 
     $cdata = lp_content_from_post();
@@ -518,6 +555,14 @@ function do_page_save(int $id = 0): void
     $capi = $p('capi_token');
     if ($capi !== '') {
         $row['capi_token_enc'] = enc($capi);
+    } elseif ($src && $src['capi_token_enc']) {
+        $row['capi_token_enc'] = $src['capi_token_enc'];
+    }
+    if ($src && $botToken === '' && $src['bot_token_enc']) {
+        $row += ['bot_token_enc' => $src['bot_token_enc'], 'bot_id' => $src['bot_id'], 'bot_username' => $src['bot_username']];
+        if ($row['chat_ref'] === (string)$src['chat_ref'] && $src['chat_id']) {
+            $row += ['chat_id' => $src['chat_id'], 'chat_title' => $src['chat_title']];
+        }
     }
     if ($page) {
         db_update('pages', (int)$page['id'], $row);
@@ -567,7 +612,7 @@ function do_page_save(int $id = 0): void
             flash('bad', 'Could not connect the Telegram webhook: ' . $w['error']);
         }
     }
-    flash('ok', 'Saved.');
+    flash('ok', $src ? 'Page copied. Check the details, then set it live when ready.' : 'Saved.');
     redirect('/app/pages/' . $pageId);
 }
 
