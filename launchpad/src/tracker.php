@@ -89,9 +89,12 @@ function inject_tracking(string $html, array $page): string
         }
         $snippet .= lp_pixel_snippet((string)$page['pixel_id']);
     }
-    $snippet .= '<script src="/_lp/lp.js" defer></script>';
-    $report = '<a href="' . e(rtrim((string)cfg('app_url', ''), '/') . '/report?p=' . $page['slug']) . '" rel="noopener" style="position:fixed;right:8px;bottom:6px;z-index:2147483000;'
-        . 'font:11px/1.2 system-ui,sans-serif;color:#6b7280;background:rgba(255,255,255,.88);padding:4px 8px;border-radius:6px;text-decoration:none">Report abuse</a>';
+    $snippet .= '<style>body{padding-bottom:52px!important}</style><script src="/_lp/lp.js" defer></script>';
+    $app = rtrim((string)cfg('app_url', ''), '/');
+    $report = '<div id="lp-brand" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;box-sizing:border-box;padding:8px 12px;background:#F3F4F6;border-top:1px solid #E5E7EB;'
+        . 'font:11px/1.4 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#6B7280;text-align:center;letter-spacing:.01em">'
+        . 'Built with JoinPath by <a href="' . e($app) . '/" rel="noopener" style="color:#4B5563;text-decoration:none;font-weight:600">Dream Growth Agency</a>'
+        . ' &middot; <a href="' . e($app . '/report?p=' . $page['slug']) . '" rel="noopener" style="color:#6B7280;text-decoration:underline;white-space:nowrap">Report abuse</a></div>';
     $withReport = html_insert($html, '</body>', $report, false);
     $html = $withReport !== '' ? $withReport : $html . $report;
     $out = html_insert($html, '</head>', $snippet, false);
