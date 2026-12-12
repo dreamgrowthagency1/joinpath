@@ -89,12 +89,17 @@ function inject_tracking(string $html, array $page): string
         }
         $snippet .= lp_pixel_snippet((string)$page['pixel_id']);
     }
-    $snippet .= '<style>body{padding-bottom:52px!important}</style><script src="/_lp/lp.js" defer></script>';
+    $snippet .= '<script src="/_lp/lp.js" defer></script>';
     $app = rtrim((string)cfg('app_url', ''), '/');
-    $report = '<div id="lp-brand" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;box-sizing:border-box;padding:8px 12px;background:#F3F4F6;border-top:1px solid #E5E7EB;'
-        . 'font:11px/1.4 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#6B7280;text-align:center;letter-spacing:.01em">'
-        . 'Built with JoinPath by <a href="' . e($app) . '/" rel="noopener" style="color:#4B5563;text-decoration:none;font-weight:600">Dream Growth Agency</a>'
-        . ' &middot; <a href="' . e($app . '/report?p=' . $page['slug']) . '" rel="noopener" style="color:#6B7280;text-decoration:underline;white-space:nowrap">Report abuse</a></div>';
+    // Branding sits at the very end of the page (not fixed), so it only shows once the visitor scrolls down.
+    // Built-in pages take the page's own text colour; custom HTML gets a neutral strip because its colours are unknown.
+    $style = $page['template'] === 'custom'
+        ? 'background:#F3F4F6;border-top:1px solid #E5E7EB;color:#6B7280;padding:14px 12px'
+        : 'color:inherit;padding:18px 12px 24px';
+    $lnk = $page['template'] === 'custom' ? 'color:#4B5563' : 'color:inherit';
+    $report = '<div id="lp-brand" style="clear:both;box-sizing:border-box;width:100%;flex:0 0 auto;text-align:center;font:10.5px/1.5 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;letter-spacing:0;white-space:nowrap;' . $style . '">'
+        . '<span style="opacity:.7">Built with JoinPath by <a href="' . e($app) . '/" rel="noopener" style="' . $lnk . ';text-decoration:none;font-weight:600">Dream Growth Agency</a>'
+        . ' &middot; <a href="' . e($app . '/report?p=' . $page['slug']) . '" rel="noopener" style="' . $lnk . ';text-decoration:underline;white-space:nowrap">Report abuse</a></span></div>';
     $withReport = html_insert($html, '</body>', $report, false);
     $html = $withReport !== '' ? $withReport : $html . $report;
     $out = html_insert($html, '</head>', $snippet, false);

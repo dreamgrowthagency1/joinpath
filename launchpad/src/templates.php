@@ -238,8 +238,8 @@ function render_builtin(array $c): string
             $body = '<main class="card"><div class="cover"></div>' . $av . $h1 . ($mem ?: '') . $badge . $sub . $pts . $btn . $note . $foot . '</main>';
             break;
         default: // classic
-            $css = 'body{background:#F5F3EE;display:flex;align-items:center;justify-content:center;padding:24px}'
-                . '.card{background:#fff;border-radius:24px;padding:36px 26px 30px;max-width:440px;width:100%;box-shadow:0 24px 48px -28px rgba(20,23,31,.35)}'
+            $css = 'body{background:#F5F3EE;display:flex;flex-direction:column;padding:24px 24px 0}'
+                . '.card{margin:auto;background:#fff;border-radius:24px;padding:36px 26px 30px;max-width:440px;width:100%;box-shadow:0 24px 48px -28px rgba(20,23,31,.35)}'
                 . 'h1{font-size:clamp(27px,7.5vw,32px);margin:14px 0 12px}.sub{color:#555B6A}.hero{border-radius:16px;margin:22px 0 0;aspect-ratio:8/5}'
                 . '.pts{margin:24px 0}.mem{color:#555B6A;margin:0 0 16px;display:flex}.card{text-align:left}';
             $body = '<main class="card">' . $badge . $h1 . $sub . $imgTag . $pts . $mem . $btn . $note . $foot . '</main>';
