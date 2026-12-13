@@ -104,7 +104,12 @@ function inject_tracking(string $html, array $page): string
         // A client's own CSS may make <body> a flex/grid container, which would turn the footer into a layout item.
         // So it starts hidden and is moved out of <body>, after it, where it is always a plain block at the very end.
         $report = str_replace('<div id="lp-brand" style="', '<div id="lp-brand" style="display:none;', $report)
-            . '<script>(function(){var b=document.getElementById("lp-brand");if(b){b.style.display="block";document.documentElement.appendChild(b);}})();</script>';
+            . '<script>(function(){var d=document,e=d.documentElement,b=d.getElementById("lp-brand");if(!b)return;'
+            . 'b.style.display="block";e.appendChild(b);'
+            . 'function f(){b.style.position="absolute";b.style.left="0";b.style.top="0";'
+            . 'var h=Math.max(e.scrollHeight,d.body?d.body.scrollHeight:0);b.style.top=h+"px";}'
+            . 'f();addEventListener("load",f);addEventListener("resize",f);setTimeout(f,600);setTimeout(f,2000);'
+            . 'if(window.ResizeObserver&&d.body){new ResizeObserver(f).observe(d.body);}})();</script>';
     }
     $withReport = html_insert($html, '</body>', $report, false);
     $html = $withReport !== '' ? $withReport : $html . $report;
