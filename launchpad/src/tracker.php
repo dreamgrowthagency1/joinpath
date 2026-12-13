@@ -100,6 +100,12 @@ function inject_tracking(string $html, array $page): string
     $report = '<div id="lp-brand" style="clear:both;box-sizing:border-box;width:100%;flex:0 0 auto;text-align:center;font:10.5px/1.5 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;letter-spacing:0;white-space:nowrap;' . $style . '">'
         . '<span style="opacity:.7">Built with JoinPath by <a href="' . e($app) . '/" rel="noopener" style="' . $lnk . ';text-decoration:none;font-weight:600">Dream Growth Agency</a>'
         . ' &middot; <a href="' . e($app . '/report?p=' . $page['slug']) . '" rel="noopener" style="' . $lnk . ';text-decoration:underline;white-space:nowrap">Report abuse</a></span></div>';
+    if ($page['template'] === 'custom') {
+        // A client's own CSS may make <body> a flex/grid container, which would turn the footer into a layout item.
+        // So it starts hidden and is moved out of <body>, after it, where it is always a plain block at the very end.
+        $report = str_replace('<div id="lp-brand" style="', '<div id="lp-brand" style="display:none;', $report)
+            . '<script>(function(){var b=document.getElementById("lp-brand");if(b){b.style.display="block";document.documentElement.appendChild(b);}})();</script>';
+    }
     $withReport = html_insert($html, '</body>', $report, false);
     $html = $withReport !== '' ? $withReport : $html . $report;
     $out = html_insert($html, '</head>', $snippet, false);
