@@ -163,3 +163,41 @@ function plan_send_reminders(): void
         }
     }
 }
+
+/* ------------------------------------------------------------ page limit */
+const LP_DEFAULT_PAGE_LIMIT = 5;
+
+/**
+ * How many pages an account may have. Live and draft pages count, paused ones do not.
+ * The admin's own account has no limit (limit 0).
+ */
+function page_quota(int $accountId): array
+{
+    $a = db_one('SELECT page_limit FROM accounts WHERE id=?', [$accountId]);
+    $unlimited = (bool)db_one('SELECT id FROM users WHERE account_id=? AND is_admin=1', [$accountId]);
+    $limit = $a ? (int)$a['page_limit'] : LP_DEFAULT_PAGE_LIMIT;
+    $used = (int)db_val("SELECT COUNT(*) FROM pages WHERE account_id=? AND status<>'paused'", [$accountId]);
+    return ['used' => $used, 'limit' => $limit, 'unlimited' => $unlimited, 'full' => !$unlimited && $used >= $limit];
+}
+
+function page_limit_message(array $q): string
+{
+    return 'You are using all ' . $q['limit'] . ' pages of your plan. Delete or pause a page you no longer need, or email ' . support_email() . ' to get more pages.';
+}
+
+/** Remove a page and everything recorded for it. */
+function page_delete(array $page): void
+{
+    $id = (int)$page['id'];
+    foreach (['visitors', 'invite_links', 'joins', 'meta_events', 'health_checks'] as $t) {
+        db_exec("DELETE FROM $t WHERE page_id=?", [$id]);
+    }
+    db_exec('DELETE FROM pages WHERE id=?', [$id]);
+    // Stop the bot's webhook, unless another page of this account still uses the same bot.
+    if (!empty($page['bot_token_enc']) && !db_one('SELECT id FROM pages WHERE bot_id=? AND account_id=?', [$page['bot_id'], $page['account_id']])) {
+        $tok = dec((string)$page['bot_token_enc']);
+        if ($tok !== '') {
+            tg_call($tok, 'deleteWebhook');
+        }
+    }
+}

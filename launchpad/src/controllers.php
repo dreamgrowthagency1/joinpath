@@ -76,6 +76,7 @@ function app_main(): void
         ['POST', '#^/app/pages/new$#', 'do_page_save'],
         ['GET', '#^/app/pages/(\d+)$#', 'page_page_form'],
         ['POST', '#^/app/pages/(\d+)$#', 'do_page_save'],
+        ['POST', '#^/app/pages/(\d+)/delete$#', 'do_page_delete'],
         ['GET', '#^/app/tpl$#', 'page_tpl'],
         ['POST', '#^/app/preview$#', 'do_preview'],
         ['GET', '#^/app/joins$#', 'page_joins'],
@@ -314,7 +315,11 @@ function page_pages(): void
 {
     $u = require_login();
     $pages = account_pages((int)$u['account_id']);
-    layout_start('Pages', 'pages', '<a class="btn" href="/app/pages/new">Add a page</a>');
+    $q = page_quota((int)$u['account_id']);
+    layout_start('Pages', 'pages', $q['full'] ? '' : '<a class="btn" href="/app/pages/new">Add a page</a>');
+    if (!$q['unlimited']) {
+        echo '<p class="muted" style="margin:0 0 14px">' . ($q['full'] ? page_limit_message($q) : 'Pages in use: ' . $q['used'] . ' of ' . $q['limit'] . '. Paused pages do not count.') . '</p>';
+    }
     echo '<div class="card" style="padding-bottom:12px"><div class="scroll"><table style="min-width:620px"><thead><tr><th>Page</th><th>Address</th><th>Status</th><th>Channel</th><th></th></tr></thead><tbody>';
     if (!$pages) {
         echo '<tr><td colspan="5" class="muted">No pages yet.</td></tr>';
@@ -323,7 +328,7 @@ function page_pages(): void
         $url = 'https://' . $p['slug'] . '.' . cfg('pages_domain', 'joinpath.in');
         $st = ['live' => ['ok', 'Live'], 'draft' => ['mute', 'Draft'], 'paused' => ['warn', 'Paused']][$p['status']] ?? ['mute', $p['status']];
         echo '<tr><td style="font-weight:600">' . e($p['name']) . '</td><td><a class="mono" href="' . e($url) . '" target="_blank" rel="noopener">' . e($p['slug'] . '.' . cfg('pages_domain')) . '</a></td><td>'
-            . chip($st[0], $st[1]) . '</td><td>' . e($p['chat_title'] ?: 'Not connected') . '</td><td class="r"><a class="btn ghost sm" href="/app/pages/' . $p['id'] . '">Edit</a> <a class="btn ghost sm" href="/app/pages/new?copy=' . $p['id'] . '">Duplicate</a></td></tr>';
+            . chip($st[0], $st[1]) . '</td><td>' . e($p['chat_title'] ?: 'Not connected') . '</td><td class="r"><a class="btn ghost sm" href="/app/pages/' . $p['id'] . '">Edit</a> ' . ($q['full'] ? '' : '<a class="btn ghost sm" href="/app/pages/new?copy=' . $p['id'] . '">Duplicate</a>') . '</td></tr>';
     }
     echo '</tbody></table></div></div>';
     layout_end();
@@ -352,6 +357,13 @@ function page_page_form(int $id = 0): void
             http_response_code(404);
             echo 'Page not found';
             return;
+        }
+    }
+    if (!$page) {
+        $q = page_quota((int)$u['account_id']);
+        if ($q['full']) {
+            flash('bad', page_limit_message($q));
+            redirect('/app/pages');
         }
     }
     $old = $_SESSION['form_old'] ?? null;
@@ -458,7 +470,26 @@ function page_page_form(int $id = 0): void
         }
     }
     echo '</div></form>';
+    if ($page) {
+        echo '<div class="card" style="margin-top:28px;max-width:520px"><h2>Delete this page</h2><p class="muted" style="margin-top:0">This removes the page and its visit and join history. It cannot be undone. To stop a page without losing data, set its status to Paused instead.</p>'
+            . '<form method="post" action="/app/pages/' . (int)$page['id'] . '/delete" onsubmit="return confirm(\'Delete this page and all its data? This cannot be undone.\')">' . csrf_field()
+            . '<button class="btn danger" type="submit">Delete page</button></form></div>';
+    }
     layout_end();
+}
+
+function do_page_delete(int $id): void
+{
+    $u = require_login();
+    csrf_check();
+    $page = own_page($u, $id);
+    if (!$page) {
+        http_response_code(404);
+        return;
+    }
+    page_delete($page);
+    flash('ok', 'Page "' . $page['name'] . '" was deleted.');
+    redirect('/app/pages');
 }
 
 function do_page_save(int $id = 0): void
@@ -508,6 +539,12 @@ function do_page_save(int $id = 0): void
     }
     if ($template === 'channel' && $status === 'live' && safe_join_link($joinLink) === '') {
         $errors[] = 'Add your Telegram link before going live.';
+    }
+    $q = page_quota((int)$u['account_id']);
+    if (!$page && $q['full']) {
+        $errors[] = page_limit_message($q);
+    } elseif ($page && $page['status'] === 'paused' && $status !== 'paused' && $q['full']) {
+        $errors[] = 'Your plan allows ' . $q['limit'] . ' pages at a time, and all of them are in use. Delete or pause another page first, or email ' . support_email() . ' to get more.';
     }
     $slug = '';
     if (!$page) {
@@ -788,6 +825,10 @@ function page_account(): void
                 . '<a class="btn" href="' . e(buy_url()) . '" target="_blank" rel="noopener">Renew plan</a>'
                 . '<p class="help" style="margin-top:12px">After you pay, fill the short form on the page you land on. We check the payment and extend your plan, usually the same day.</p></div>';
         }
+    }
+    $q = page_quota((int)$u['account_id']);
+    if (!$q['unlimited']) {
+        echo '<div class="card" style="max-width:520px"><h2>Pages</h2><p style="margin:0">' . $q['used'] . ' of ' . $q['limit'] . ' pages in use</p><p class="help" style="margin-top:6px">Live and draft pages count, paused pages do not. Need more? Email ' . e(support_email()) . '.</p></div>';
     }
     echo '<div class="card" style="max-width:520px"><h2>Change password</h2><form method="post" action="/app/account">' . csrf_field()
         . '<div class="field"><label for="cur">Current password</label><input id="cur" name="current" type="password" autocomplete="current-password" required></div>'

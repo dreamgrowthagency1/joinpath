@@ -277,6 +277,8 @@ function page_admin_clients(): void
                     : '<button class="btn danger sm" name="do" value="suspend" type="submit">Suspend</button>') . '</form></div>'
                 . '<form method="post" action="/app/admin/account">' . csrf_field() . '<input type="hidden" name="account_id" value="' . $id . '"><input type="hidden" name="back" value="/app/admin/clients">'
                 . '<input type="date" name="paid_until" value="' . e($i['end']) . '" aria-label="Plan end date" style="width:150px;min-height:36px;padding:0 8px"><button class="btn ghost sm" name="do" value="set" type="submit">Set date</button></form>'
+                . '<form method="post" action="/app/admin/account">' . csrf_field() . '<input type="hidden" name="account_id" value="' . $id . '"><input type="hidden" name="back" value="/app/admin/clients">'
+                . '<span class="muted" style="font-size:12px;align-self:center">Max pages</span> <input type="number" name="page_limit" min="1" max="500" value="' . (int)($a['page_limit'] ?? 5) . '" aria-label="Page limit" style="width:80px;min-height:36px;padding:0 8px"><button class="btn ghost sm" name="do" value="limit" type="submit">Set page limit</button></form>'
                 . '<div class="line">' . $resets . '</div></div></td></tr>';
         }
     }
@@ -459,6 +461,10 @@ function do_admin_account(): void
         $d = trim((string)($_POST['paid_until'] ?? ''));
         db_update('accounts', $id, ['paid_until' => valid_ymd($d) ? $d : null, 'reminded_for' => null]);
         flash('ok', 'Paid-until date saved.');
+    } elseif ($do === 'limit') {
+        $n = max(1, min(500, (int)($_POST['page_limit'] ?? LP_DEFAULT_PAGE_LIMIT)));
+        db_update('accounts', $id, ['page_limit' => $n]);
+        flash('ok', $a['name'] . ' can now have ' . $n . ' pages.');
     } elseif ($do === 'extend') {
         $new = plan_extend($id);
         $sent = 0;

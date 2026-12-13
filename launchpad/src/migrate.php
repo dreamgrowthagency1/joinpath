@@ -51,6 +51,9 @@ function lp_migrate(): void
                 . 'error VARCHAR(255) NOT NULL DEFAULT \'\', created_at DATETIME NOT NULL)' . $tail,
             'CREATE INDEX ix_maillog_created ON mail_log (created_at)',
         ],
+        6 => [
+            'ALTER TABLE accounts ADD COLUMN page_limit INT NOT NULL DEFAULT 5',
+        ],
     ];
     foreach ($steps as $n => $sqls) {
         if ($n <= $v) {
