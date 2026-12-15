@@ -56,6 +56,14 @@ function require_login(): array
     if (!$u) {
         redirect('/login');
     }
+    if (!empty($u['is_manager'])) {
+        // A manager only ever sees the payment-requests screen. Everything else under /app is closed to them.
+        $path = (string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+        if (!in_array($path, ['/app/manager', '/app/manager/request'], true)) {
+            redirect('/app/manager');
+        }
+        return $u;
+    }
     if (!$u['is_admin'] && empty($u['terms_accepted_at'])) {
         $path = parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
         if ($path !== '/app/terms') {
@@ -135,20 +143,24 @@ function layout_start(string $title, string $active = '', string $topRight = '')
         ['reconciliation', 'Reconciliation', 'scale', '/app/reconciliation'],
         ['health', 'Setup health', 'pulse', '/app/health'],
     ];
-    if ($u['is_admin']) {
-        $nav[] = ['admin', 'Admin', 'building', '/app/admin'];
+    if (!empty($u['is_manager'])) {
+        $nav = [['requests', 'Payments', 'users', '/app/manager']];
+    } else {
+        if ($u['is_admin']) {
+            $nav[] = ['admin', 'Admin', 'building', '/app/admin'];
+        }
+        $nav[] = ['account', 'Account', 'user', '/app/account'];
     }
-    $nav[] = ['account', 'Account', 'user', '/app/account'];
     echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         . '<title>' . e($title) . ' · JoinPath</title><meta name="robots" content="noindex">'
         . '<script>try{document.documentElement.setAttribute(\'data-theme\',localStorage.getItem(\'jp_theme\')||\'dark\')}catch(e){document.documentElement.setAttribute(\'data-theme\',\'dark\')}</script>'
         . '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&display=swap">'
-        . '<link rel="stylesheet" href="/assets/app.css?v=4"></head><body><div class="shell"><aside class="side">'
+        . '<link rel="stylesheet" href="/assets/app.css?v=5"></head><body><div class="shell"><aside class="side">'
         . '<div class="logo"><span class="logo-mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18c6 0 4-12 16-12M15 6h5v5"/></svg></span><span class="h" style="font-size:21px">JoinPath</span></div>';
     foreach ($nav as [$key, $label, $ic, $href]) {
         echo '<a class="nav' . ($key === $active ? ' on' : '') . '" href="' . $href . '">' . icon($ic) . e($label) . '</a>';
     }
-    $plan = $u['is_admin'] ? null : plan_info(['status' => $u['account_status'] ?? 'active', 'paid_until' => $u['paid_until'] ?? null, 'renewed_at' => $u['renewed_at'] ?? null]);
+    $plan = ($u['is_admin'] || !empty($u['is_manager'])) ? null : plan_info(['status' => $u['account_status'] ?? 'active', 'paid_until' => $u['paid_until'] ?? null, 'renewed_at' => $u['renewed_at'] ?? null]);
     echo '<div class="who"><b>' . e($u['account_name']) . '</b><span>' . e($u['email']) . '</span>'
         . ($plan && $plan['state'] !== 'none' && $plan['state'] !== 'suspended' ? '<a class="planline ' . e($plan['state']) . '" href="/app/account">Plan · ' . e($plan['left'] >= 0 ? ($plan['left'] === 0 ? 'ends today' : $plan['left'] . ' days left') : 'ended') . '</a>' : '')
         . '<div class="acts">'

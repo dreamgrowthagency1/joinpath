@@ -15,6 +15,7 @@ CREATE TABLE users (
   name VARCHAR(120) NOT NULL DEFAULT '',
   password_hash VARCHAR(255) NOT NULL,
   is_admin TINYINT NOT NULL DEFAULT 0,
+  is_manager TINYINT NOT NULL DEFAULT 0,
   lang VARCHAR(8) NOT NULL DEFAULT 'en',
   created_at DATETIME NOT NULL,
   last_login_at DATETIME NULL

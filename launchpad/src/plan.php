@@ -144,7 +144,7 @@ function plan_send_reminders(): void
     if (!rate_hit('cron:remind', 1, 3600)) {
         return;
     }
-    $rows = db_all("SELECT * FROM accounts WHERE status='active' AND paid_until IS NOT NULL AND id NOT IN (SELECT account_id FROM users WHERE is_admin=1) ORDER BY id LIMIT 200");
+    $rows = db_all("SELECT * FROM accounts WHERE status='active' AND paid_until IS NOT NULL AND id NOT IN (SELECT account_id FROM users WHERE is_admin=1 OR is_manager=1) ORDER BY id LIMIT 200");
     $n = 0;
     foreach ($rows as $a) {
         $i = plan_info($a);

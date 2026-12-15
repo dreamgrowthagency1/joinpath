@@ -45,7 +45,7 @@ function admin_tabs(string $active): string
     $open = (int)db_val("SELECT COUNT(*) FROM abuse_reports WHERE status='open'");
     $pend = (int)db_val("SELECT COUNT(*) FROM signup_requests WHERE status='pending'");
     $tabs = ['overview' => ['Overview', '/app/admin'], 'clients' => ['Clients & billing', '/app/admin/clients'], 'requests' => ['Requests' . ($pend ? ' (' . $pend . ')' : ''), '/app/admin/requests'],
-        'pages' => ['All pages', '/app/admin/pages'], 'reports' => ['Reports' . ($open ? ' (' . $open . ')' : ''), '/app/admin/reports'], 'emails' => ['Emails', '/app/admin/emails']];
+        'pages' => ['All pages', '/app/admin/pages'], 'reports' => ['Reports' . ($open ? ' (' . $open . ')' : ''), '/app/admin/reports'], 'emails' => ['Emails', '/app/admin/emails'], 'manager' => ['Manager', '/app/admin/manager']];
     $h = '<div class="seg" style="margin-bottom:0;align-self:flex-start;flex-wrap:wrap">';
     foreach ($tabs as $k => [$l, $href]) {
         $h .= '<a class="segopt' . ($k === $active ? ' on' : '') . '" href="' . $href . '"><span>' . e($l) . '</span></a>';
@@ -66,6 +66,11 @@ function admin_show_cred(): void
     }
     $c = $_SESSION['new_cred'];
     unset($_SESSION['new_cred']);
+    if (($c['for'] ?? '') === 'manager') {
+        echo '<div class="flash warn" style="margin-bottom:16px"><strong>Manager login. The password is shown only once. Share it with your manager.</strong>'
+            . '<div class="secret mono" style="margin-top:12px">Login: ' . e((string)cfg('app_url')) . '/login<br>Email: ' . e($c['email']) . '<br>Password: ' . e($c['password']) . '</div></div>';
+        return;
+    }
     echo '<div class="flash warn" style="margin-bottom:16px"><strong>' . (!empty($c['mailed']) ? 'Login details were emailed to the client. This copy is a backup and is shown only once.' : (isset($c['mailed']) ? 'Email could not be sent. Share these with the client yourself. The password is shown only once.' : 'New password. It is shown only once. Share it with the client.')) . '</strong>'
         . '<div class="secret mono" style="margin-top:12px">Login: ' . e((string)cfg('app_url')) . '/login<br>Email: ' . e($c['email']) . '<br>Password: ' . e($c['password']) . '</div></div>';
 }
@@ -78,7 +83,7 @@ function admin_extend_form(int $id, string $back, string $label = 'Extend +30 da
 
 function client_account_ids(): array
 {
-    return array_map(fn($r) => (int)$r['id'], db_all('SELECT id FROM accounts WHERE id NOT IN (SELECT account_id FROM users WHERE is_admin=1)'));
+    return array_map(fn($r) => (int)$r['id'], db_all('SELECT id FROM accounts WHERE id NOT IN (SELECT account_id FROM users WHERE is_admin=1 OR is_manager=1)'));
 }
 
 function admin_account_stats(string $d7): array
@@ -105,7 +110,7 @@ function admin_account_stats(string $d7): array
 function admin_clients_with_plan(): array
 {
     $out = [];
-    foreach (db_all('SELECT * FROM accounts WHERE id NOT IN (SELECT account_id FROM users WHERE is_admin=1) ORDER BY id DESC') as $a) {
+    foreach (db_all('SELECT * FROM accounts WHERE id NOT IN (SELECT account_id FROM users WHERE is_admin=1 OR is_manager=1) ORDER BY id DESC') as $a) {
         $a['plan'] = plan_info($a);
         $a['users'] = db_all('SELECT id,name,email,terms_accepted_at FROM users WHERE account_id=?', [$a['id']]);
         $out[] = $a;
@@ -452,7 +457,7 @@ function do_admin_account(): void
     csrf_check();
     $id = (int)($_POST['account_id'] ?? 0);
     $a = db_one('SELECT * FROM accounts WHERE id=?', [$id]);
-    if (!$a || db_one('SELECT id FROM users WHERE account_id=? AND is_admin=1', [$id])) {
+    if (!$a || db_one('SELECT id FROM users WHERE account_id=? AND (is_admin=1 OR is_manager=1)', [$id])) {
         flash('bad', 'Account not found.');
         redirect(admin_back());
     }
@@ -537,11 +542,11 @@ function page_admin_requests(): void
     }
     foreach ($rows as $r) {
         $id = (int)$r['id'];
-        $existing = db_one('SELECT u.id, u.account_id, a.name AS account_name, a.paid_until FROM users u JOIN accounts a ON a.id=u.account_id WHERE u.email=?', [$r['email']]);
+        $existing = db_one('SELECT u.id, u.account_id, a.name AS account_name, a.paid_until FROM users u JOIN accounts a ON a.id=u.account_id WHERE u.email=? AND u.is_manager=0', [$r['email']]);
         $st = ['pending' => ['warn', 'Pending'], 'created' => ['ok', 'Done'], 'dismissed' => ['mute', 'Dismissed']][$r['status']] ?? ['mute', $r['status']];
         echo '<tr><td style="white-space:nowrap">' . e(to_local($r['created_at'], 'd M, H:i')) . '</td><td>' . e($r['name']) . '<div class="muted" style="font-size:12px">' . e($r['business']) . '</div></td>'
             . '<td class="mono" style="font-size:13px">' . e($r['email']) . ($existing && $r['status'] === 'pending' ? '<div>' . chip('ok', 'Existing client: renewal') . '</div>' : '') . '</td>'
-            . '<td style="max-width:240px;word-break:break-word">' . e($r['pay_ref']) . '</td><td>' . chip($st[0], $st[1]) . '</td><td>';
+            . '<td style="max-width:240px;word-break:break-word">' . e($r['pay_ref']) . '</td><td>' . chip($st[0], $st[1]) . (!empty($r['handled_by']) ? '<div class="muted" style="font-size:12px">by ' . e($r['handled_by']) . '</div>' : '') . '</td><td>';
         if ($r['status'] === 'pending') {
             echo '<form method="post" action="/app/admin/request" style="display:flex;gap:6px;flex-wrap:wrap">' . csrf_field() . '<input type="hidden" name="request_id" value="' . $id . '">'
                 . '<button class="btn sm" name="do" value="approve" type="submit">' . ($existing ? 'Extend +30 days' : 'Create client +30 days') . '</button>'
@@ -553,6 +558,46 @@ function page_admin_requests(): void
     layout_end();
 }
 
+/**
+ * Approve or dismiss one pending sign-up request. Shared by the admin and the manager screens.
+ * Returns 'dismissed', 'renewed', 'created' (new client, login details are in the session) or 'bad'.
+ */
+function request_apply(array $r, string $do, string $by): string
+{
+    $done = ['handled_at' => now_utc(), 'handled_by' => clip($by, 110)];
+    if ($do === 'dismiss') {
+        db_update('signup_requests', (int)$r['id'], ['status' => 'dismissed'] + $done);
+        flash('ok', 'Request dismissed.');
+        return 'dismissed';
+    }
+    if ($do !== 'approve') {
+        return 'bad';
+    }
+    $existing = db_one('SELECT u.account_id, a.paid_until FROM users u JOIN accounts a ON a.id=u.account_id WHERE u.email=? AND u.is_admin=0 AND u.is_manager=0', [$r['email']]);
+    if ($existing) {
+        $aid = (int)$existing['account_id'];
+        $new = plan_extend($aid);
+        $sent = plan_mail_renewed((string)$r['name'], (string)$r['email'], $new);
+        flash('ok', 'Renewed until ' . ymd_label($new) . '. ' . ($sent ? 'Confirmation emailed to the client.' : 'Email could not be sent, please tell the client yourself.'));
+        db_update('signup_requests', (int)$r['id'], ['status' => 'created', 'account_id' => $aid] + $done);
+        return 'renewed';
+    }
+    if (db_one('SELECT id FROM users WHERE email=?', [$r['email']])) {
+        flash('bad', 'That email belongs to a staff login. Dismiss this request.');
+        return 'bad';
+    }
+    $pw = temp_password();
+    $paid = gmdate('Y-m-d', strtotime(local_today() . ' 12:00:00 UTC') + 30 * 86400);
+    $aid = db_insert('accounts', ['name' => $r['business'] !== '' ? $r['business'] : ($r['name'] !== '' ? $r['name'] : $r['email']), 'status' => 'active', 'paid_until' => $paid, 'renewed_at' => local_today(), 'created_at' => now_utc()]);
+    db_insert('users', ['account_id' => $aid, 'email' => $r['email'], 'name' => clip((string)$r['name'], 110),
+        'password_hash' => password_hash($pw, PASSWORD_DEFAULT), 'is_admin' => 0, 'lang' => 'en', 'created_at' => now_utc()]);
+    $_SESSION['new_cred'] = ['email' => $r['email'], 'password' => $pw];
+    db_update('signup_requests', (int)$r['id'], ['status' => 'created', 'account_id' => $aid] + $done);
+    $sent = plan_mail_welcome((string)$r['name'], (string)$r['email'], $pw, $paid);
+    $_SESSION['new_cred']['mailed'] = $sent ? 1 : 0;
+    return 'created';
+}
+
 function do_admin_request(): void
 {
     require_admin();
@@ -562,36 +607,126 @@ function do_admin_request(): void
         flash('bad', 'Request not found or already handled.');
         redirect('/app/admin/requests');
     }
+    $res = request_apply($r, (string)($_POST['do'] ?? ''), 'Admin');
+    redirect($res === 'created' ? '/app/admin' : '/app/admin/requests');
+}
+
+
+/* ---------- manager: sees and approves payment requests only ---------- */
+function require_manager(): array
+{
+    $u = require_login();
+    if (empty($u['is_manager'])) {
+        http_response_code(403);
+        echo 'Not allowed';
+        exit;
+    }
+    return $u;
+}
+
+function page_manager(): void
+{
+    require_manager();
+    $rows = db_all("SELECT * FROM signup_requests WHERE status='pending' ORDER BY id DESC LIMIT 100");
+    $rows = array_merge($rows, db_all("SELECT * FROM signup_requests WHERE status<>'pending' ORDER BY id DESC LIMIT 20"));
+    layout_start('Payment requests', 'requests', '');
+    admin_show_cred();
+    echo '<p class="muted" style="margin:0 0 16px;max-width:720px">People land here after paying. <strong>Check the payment first</strong> (match the phone or email below with the order in the payment dashboard), tick the box, then approve.</p><div class="reqs">';
+    if (!$rows) {
+        echo '<div class="req muted">No requests yet. They appear after someone pays and fills the welcome form.</div>';
+    }
+    foreach ($rows as $r) {
+        $id = (int)$r['id'];
+        $pending = $r['status'] === 'pending';
+        $renewal = $pending && db_one('SELECT id FROM users WHERE email=? AND is_admin=0 AND is_manager=0', [$r['email']]);
+        $st = ['pending' => ['warn', 'Pending'], 'created' => ['ok', 'Done'], 'dismissed' => ['mute', 'Dismissed']][$r['status']] ?? ['mute', $r['status']];
+        echo '<div class="req' . ($pending ? '' : ' done') . '"><div class="req-top"><div><b>' . e($r['name']) . '</b>' . ($r['business'] !== '' ? '<div class="muted" style="font-size:13px">' . e($r['business']) . '</div>' : '') . '</div>'
+            . '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">' . ($renewal ? chip('ok', 'Renewal') : '') . chip($st[0], $st[1]) . '</div></div>'
+            . '<dl class="req-dl"><div><dt>Login email</dt><dd class="mono" style="font-size:13px">' . e($r['email']) . '</dd></div>'
+            . '<div><dt>Payment reference</dt><dd>' . e($r['pay_ref']) . '</dd></div>'
+            . '<div><dt>When</dt><dd>' . e(to_local($r['created_at'], 'd M, H:i')) . '</dd></div></dl>';
+        if ($pending) {
+            echo '<form method="post" action="/app/manager/request" class="req-act">' . csrf_field() . '<input type="hidden" name="request_id" value="' . $id . '">'
+                . '<label style="display:flex;gap:8px;align-items:center;font-size:14px;flex:1 1 100%"><input type="checkbox" name="verified" value="1" required> I have verified this payment</label>'
+                . '<button class="btn sm" name="do" value="approve" type="submit">' . ($renewal ? 'Extend +30 days' : 'Create client +30 days') . '</button>'
+                . '<button class="btn ghost sm" name="do" value="dismiss" type="submit" formnovalidate>Dismiss</button></form>';
+        }
+        echo '</div>';
+    }
+    echo '</div>';
+    layout_end();
+}
+
+function do_manager_request(): void
+{
+    $me = require_manager();
+    csrf_check();
+    $r = db_one('SELECT * FROM signup_requests WHERE id=?', [(int)($_POST['request_id'] ?? 0)]);
+    if (!$r || $r['status'] !== 'pending') {
+        flash('bad', 'Request not found or already handled.');
+        redirect('/app/manager');
+    }
     $do = (string)($_POST['do'] ?? '');
-    if ($do === 'dismiss') {
-        db_update('signup_requests', (int)$r['id'], ['status' => 'dismissed', 'handled_at' => now_utc()]);
-        flash('ok', 'Request dismissed.');
-        redirect('/app/admin/requests');
+    if ($do === 'approve' && empty($_POST['verified'])) {
+        flash('bad', 'Tick "I have verified this payment" before approving.');
+        redirect('/app/manager');
     }
-    if ($do !== 'approve') {
-        redirect('/app/admin/requests');
-    }
-    $existing = db_one('SELECT u.account_id, a.paid_until FROM users u JOIN accounts a ON a.id=u.account_id WHERE u.email=? AND u.is_admin=0', [$r['email']]);
-    if ($existing) {
-        $aid = (int)$existing['account_id'];
-        $new = plan_extend($aid);
-        $sent = plan_mail_renewed((string)$r['name'], (string)$r['email'], $new);
-        flash('ok', 'Renewed until ' . ymd_label($new) . '. ' . ($sent ? 'Confirmation emailed to the client.' : 'Email could not be sent, please tell the client yourself.'));
-    } elseif (db_one('SELECT id FROM users WHERE email=?', [$r['email']])) {
-        flash('bad', 'That email belongs to an admin login. Dismiss this request.');
-        redirect('/app/admin/requests');
+    request_apply($r, $do, 'Manager ' . ($me['name'] !== '' ? $me['name'] : $me['email']));
+    redirect('/app/manager');
+}
+
+/* admin: create, reset or remove the manager login */
+function page_admin_manager(): void
+{
+    require_admin();
+    $m = db_one('SELECT * FROM users WHERE is_manager=1 ORDER BY id LIMIT 1');
+    layout_start('Manager', 'admin', admin_tabs('manager'));
+    admin_show_cred();
+    echo '<div class="card"><p class="muted" style="margin:0 0 14px">The manager logs in at the normal login page and sees only the payment requests: who paid, the payment reference, and the Approve / Dismiss buttons. Nothing else (no clients, pages, joins, tokens or settings).</p>';
+    if ($m) {
+        echo '<p style="margin:0 0 6px"><strong>' . e($m['name']) . '</strong> <span class="mono muted" style="font-size:13px">' . e($m['email']) . '</span></p>'
+            . '<p class="muted" style="margin:0 0 14px;font-size:13px">Last login: ' . e($m['last_login_at'] ? to_local($m['last_login_at'], 'd M Y, H:i') : 'never') . '</p>'
+            . '<form method="post" action="/app/admin/manager" style="display:flex;gap:8px;flex-wrap:wrap">' . csrf_field()
+            . '<button class="btn sm" name="do" value="reset" type="submit">Reset password</button>'
+            . '<button class="btn ghost sm" name="do" value="remove" type="submit" onclick="return confirm(\'Remove the manager login? They will not be able to sign in.\')">Remove manager</button></form>';
     } else {
-        $pw = temp_password();
-        $paid = gmdate('Y-m-d', strtotime(local_today() . ' 12:00:00 UTC') + 30 * 86400);
-        $aid = db_insert('accounts', ['name' => $r['business'] !== '' ? $r['business'] : ($r['name'] !== '' ? $r['name'] : $r['email']), 'status' => 'active', 'paid_until' => $paid, 'renewed_at' => local_today(), 'created_at' => now_utc()]);
-        db_insert('users', ['account_id' => $aid, 'email' => $r['email'], 'name' => clip((string)$r['name'], 110),
-            'password_hash' => password_hash($pw, PASSWORD_DEFAULT), 'is_admin' => 0, 'lang' => 'en', 'created_at' => now_utc()]);
-        $_SESSION['new_cred'] = ['email' => $r['email'], 'password' => $pw];
-        db_update('signup_requests', (int)$r['id'], ['status' => 'created', 'account_id' => $aid, 'handled_at' => now_utc()]);
-        $sent = plan_mail_welcome((string)$r['name'], (string)$r['email'], $pw, $paid);
-        $_SESSION['new_cred']['mailed'] = $sent ? 1 : 0;
-        redirect('/app/admin');
+        echo '<form method="post" action="/app/admin/manager" style="display:grid;gap:12px;max-width:420px">' . csrf_field() . '<input type="hidden" name="do" value="create">'
+            . '<label>Manager name<input name="name" required maxlength="110"></label>'
+            . '<label>Manager email (used to log in)<input name="email" type="email" required maxlength="190"></label>'
+            . '<div><button class="btn" type="submit">Create manager login</button></div></form>';
     }
-    db_update('signup_requests', (int)$r['id'], ['status' => 'created', 'account_id' => $aid, 'handled_at' => now_utc()]);
-    redirect('/app/admin/requests');
+    echo '</div>';
+    layout_end();
+}
+
+function do_admin_manager(): void
+{
+    require_admin();
+    csrf_check();
+    $do = (string)($_POST['do'] ?? '');
+    $m = db_one('SELECT * FROM users WHERE is_manager=1 ORDER BY id LIMIT 1');
+    if ($do === 'create' && !$m) {
+        $name = clip(trim((string)($_POST['name'] ?? '')), 110);
+        $email = strtolower(trim((string)($_POST['email'] ?? '')));
+        if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            flash('bad', 'Enter a name and a valid email.');
+        } elseif (db_one('SELECT id FROM users WHERE email=?', [$email])) {
+            flash('bad', 'That email already has a login. Use a different one.');
+        } else {
+            $pw = temp_password();
+            $aid = db_insert('accounts', ['name' => 'Manager', 'status' => 'active', 'created_at' => now_utc()]);
+            db_insert('users', ['account_id' => $aid, 'email' => $email, 'name' => $name, 'password_hash' => password_hash($pw, PASSWORD_DEFAULT),
+                'is_admin' => 0, 'is_manager' => 1, 'lang' => 'en', 'created_at' => now_utc()]);
+            $_SESSION['new_cred'] = ['email' => $email, 'password' => $pw, 'for' => 'manager'];
+        }
+    } elseif ($do === 'reset' && $m) {
+        $pw = temp_password();
+        db_update('users', (int)$m['id'], ['password_hash' => password_hash($pw, PASSWORD_DEFAULT)]);
+        $_SESSION['new_cred'] = ['email' => $m['email'], 'password' => $pw, 'for' => 'manager'];
+    } elseif ($do === 'remove' && $m) {
+        db_exec('DELETE FROM users WHERE id=? AND is_manager=1', [(int)$m['id']]);
+        db_exec('DELETE FROM accounts WHERE id=?', [(int)$m['account_id']]);
+        flash('ok', 'Manager login removed.');
+    }
+    redirect('/app/admin/manager');
 }

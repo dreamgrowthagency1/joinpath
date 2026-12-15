@@ -54,6 +54,10 @@ function lp_migrate(): void
         6 => [
             'ALTER TABLE accounts ADD COLUMN page_limit INT NOT NULL DEFAULT 5',
         ],
+        7 => [
+            'ALTER TABLE users ADD COLUMN is_manager TINYINT NOT NULL DEFAULT 0',
+            'ALTER TABLE signup_requests ADD COLUMN handled_by VARCHAR(120) NOT NULL DEFAULT \'\'',
+        ],
     ];
     foreach ($steps as $n => $sqls) {
         if ($n <= $v) {
