@@ -64,6 +64,12 @@ function lp_migrate(): void
                 . 'note VARCHAR(200) NOT NULL DEFAULT \'\', body TEXT NOT NULL, ip VARCHAR(64) NOT NULL DEFAULT \'\')' . $tail,
             'CREATE INDEX ix_webhook_events_id ON webhook_events (source, id)',
         ],
+        9 => [
+            'CREATE TABLE IF NOT EXISTS remember_tokens (id ' . $pk . ', user_id INT NOT NULL, selector VARCHAR(24) NOT NULL, token_hash VARCHAR(64) NOT NULL, '
+                . 'expires_at DATETIME NOT NULL, created_at DATETIME NOT NULL, ua VARCHAR(190) NOT NULL DEFAULT \'\')' . $tail,
+            'CREATE UNIQUE INDEX ux_remember_selector ON remember_tokens (selector)',
+            'CREATE INDEX ix_remember_user ON remember_tokens (user_id)',
+        ],
     ];
     foreach ($steps as $n => $sqls) {
         if ($n <= $v) {

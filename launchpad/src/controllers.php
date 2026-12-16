@@ -156,9 +156,10 @@ function page_login(): void
     if (current_user()) {
         redirect('/app');
     }
-    auth_page('Log in', '<h1 style="font-size:26px;margin-bottom:20px">Log in</h1><form method="post" action="/login">' . csrf_field()
+    auth_page('Log in', '<h1 style="font-size:26px;margin-bottom:20px">Log in</h1><form method="post" action="/login" autocomplete="on">' . csrf_field()
         . '<div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required autofocus></div>'
         . '<div class="field"><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required></div>'
+        . '<label style="display:flex;gap:8px;align-items:center;margin:0 0 16px;font-size:14px;font-weight:400"><input type="checkbox" name="remember" value="1" checked style="width:auto;margin:0"> Keep me signed in (30 days)</label>'
         . '<button class="btn" type="submit" style="width:100%">Log in</button></form>');
 }
 
@@ -185,12 +186,16 @@ function do_login(): void
     $_SESSION['uid'] = (int)$u['id'];
     $_SESSION['csrf'] = random_hex(16);
     db_update('users', (int)$u['id'], ['last_login_at' => now_utc()]);
+    if (!empty($_POST['remember'])) {
+        remember_issue((int)$u['id']);
+    }
     redirect('/app');
 }
 
 function do_logout(): void
 {
     csrf_check();
+    remember_forget_here();
     $_SESSION = [];
     session_destroy();
     redirect('/login');
@@ -841,6 +846,7 @@ function page_account(): void
         echo '<div class="card" style="max-width:520px"><h2>Pages</h2><p style="margin:0">' . $q['used'] . ' of ' . $q['limit'] . ' pages in use</p><p class="help" style="margin-top:6px">Live and draft pages count, paused pages do not. Need more? Email ' . e(support_email()) . '.</p></div>';
     }
     echo '<div class="card" style="max-width:520px"><h2>Change password</h2><form method="post" action="/app/account">' . csrf_field()
+        . '<input type="text" name="username" value="' . e($u['email']) . '" autocomplete="username" readonly tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">'
         . '<div class="field"><label for="cur">Current password</label><input id="cur" name="current" type="password" autocomplete="current-password" required></div>'
         . '<div class="field"><label for="new">New password</label><input id="new" name="new" type="password" autocomplete="new-password" minlength="10" required><div class="help">At least 10 characters.</div></div>'
         . '<button class="btn" type="submit">Update password</button></form></div>'
@@ -860,6 +866,11 @@ function do_account(): void
         flash('bad', 'Use at least 10 characters.');
     } else {
         db_update('users', (int)$u['id'], ['password_hash' => password_hash($new, PASSWORD_DEFAULT)]);
+        $keep = !empty($_COOKIE['lp_rm']);
+        remember_forget_user((int)$u['id']);          // other devices must sign in again with the new password
+        if ($keep) {
+            remember_issue((int)$u['id']);
+        }
         flash('ok', 'Password updated.');
     }
     redirect('/app/account');

@@ -39,12 +39,96 @@ function csrf_check(): void
     }
 }
 
+/* ---------- "Keep me signed in": long-lived, revocable device tokens (the cookie holds a random token, never the password) ---------- */
+const LP_REMEMBER_DAYS = 30;
+
+if (!function_exists('lp_set_cookie')) {
+    function lp_set_cookie(string $name, string $value, array $opts): void
+    {
+        setcookie($name, $value, $opts);
+    }
+}
+
+function remember_cookie(string $value, int $expires): void
+{
+    lp_set_cookie('lp_rm', $value, ['expires' => $expires, 'path' => '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+}
+
+function remember_issue(int $uid): void
+{
+    $sel = random_hex(12);
+    $val = random_hex(32);
+    db_insert('remember_tokens', ['user_id' => $uid, 'selector' => $sel, 'token_hash' => hash('sha256', $val),
+        'expires_at' => utc_plus(LP_REMEMBER_DAYS * 86400), 'created_at' => now_utc(), 'ua' => clip((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 190)]);
+    foreach (db_all('SELECT id FROM remember_tokens WHERE user_id=? ORDER BY id DESC LIMIT 100 OFFSET 10', [$uid]) as $old) {
+        db_exec('DELETE FROM remember_tokens WHERE id=?', [(int)$old['id']]);   // at most 10 devices per user
+    }
+    remember_cookie($sel . '.' . $val, time() + LP_REMEMBER_DAYS * 86400);
+}
+
+function remember_forget_user(int $uid): void
+{
+    db_exec('DELETE FROM remember_tokens WHERE user_id=?', [$uid]);
+}
+
+/** Drop this browser's token and its cookie (logout). */
+function remember_forget_here(): void
+{
+    if (preg_match('/^([a-f0-9]{24})\./', (string)($_COOKIE['lp_rm'] ?? ''), $m)) {
+        db_exec('DELETE FROM remember_tokens WHERE selector=?', [$m[1]]);
+    }
+    remember_cookie('', time() - 86400);
+}
+
+/** Valid token cookie -> user id (and the token is renewed once a day). Anything wrong -> null and the cookie is cleared. */
+function remember_restore(): ?int
+{
+    $c = (string)($_COOKIE['lp_rm'] ?? '');
+    if (!preg_match('/^([a-f0-9]{24})\.([a-f0-9]{64})$/', $c, $m)) {
+        remember_cookie('', time() - 86400);
+        return null;
+    }
+    $row = db_one('SELECT * FROM remember_tokens WHERE selector=?', [$m[1]]);
+    if (!$row || $row['expires_at'] < now_utc()) {
+        if ($row) {
+            db_exec('DELETE FROM remember_tokens WHERE id=?', [(int)$row['id']]);
+        }
+        remember_cookie('', time() - 86400);
+        return null;
+    }
+    if (!hash_equals((string)$row['token_hash'], hash('sha256', $m[2]))) {
+        remember_forget_user((int)$row['user_id']);      // right selector, wrong secret: treat as theft, sign this user out everywhere
+        remember_cookie('', time() - 86400);
+        return null;
+    }
+    $uid = (int)$row['user_id'];
+    if (!db_one('SELECT id FROM users WHERE id=?', [$uid])) {
+        db_exec('DELETE FROM remember_tokens WHERE id=?', [(int)$row['id']]);
+        remember_cookie('', time() - 86400);
+        return null;
+    }
+    if ($row['created_at'] < utc_plus(-86400)) {
+        db_exec('UPDATE remember_tokens SET expires_at=? WHERE id=?', [utc_plus(60), (int)$row['id']]);   // old one lives 60 s so parallel tabs do not break
+        remember_issue($uid);
+    }
+    return $uid;
+}
+
 function current_user(): ?array
 {
     session_boot();
     static $u = false;
     if ($u === false) {
         $id = (int)($_SESSION['uid'] ?? 0);
+        if (!$id && !empty($_COOKIE['lp_rm'])) {
+            $rid = remember_restore();
+            if ($rid) {
+                session_regenerate_id(true);
+                $_SESSION['uid'] = $rid;
+                $_SESSION['csrf'] = random_hex(16);
+                $id = $rid;
+            }
+        }
         $u = $id ? db_one('SELECT u.*, a.name AS account_name, a.status AS account_status, a.paid_until, a.renewed_at FROM users u JOIN accounts a ON a.id=u.account_id WHERE u.id=?', [$id]) : null;
     }
     return $u;

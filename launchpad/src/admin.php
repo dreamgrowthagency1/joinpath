@@ -447,6 +447,7 @@ function do_admin_reset(): void
     }
     $pw = temp_password();
     db_update('users', $uid, ['password_hash' => password_hash($pw, PASSWORD_DEFAULT)]);
+    remember_forget_user($uid);
     $_SESSION['new_cred'] = ['email' => $x['email'], 'password' => $pw];
     redirect('/app/admin/clients');
 }
@@ -722,9 +723,11 @@ function do_admin_manager(): void
     } elseif ($do === 'reset' && $m) {
         $pw = temp_password();
         db_update('users', (int)$m['id'], ['password_hash' => password_hash($pw, PASSWORD_DEFAULT)]);
+        remember_forget_user((int)$m['id']);
         $_SESSION['new_cred'] = ['email' => $m['email'], 'password' => $pw, 'for' => 'manager'];
     } elseif ($do === 'remove' && $m) {
         db_exec('DELETE FROM users WHERE id=? AND is_manager=1', [(int)$m['id']]);
+        remember_forget_user((int)$m['id']);
         db_exec('DELETE FROM accounts WHERE id=?', [(int)$m['account_id']]);
         flash('ok', 'Manager login removed.');
     }
