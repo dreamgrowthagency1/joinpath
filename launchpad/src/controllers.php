@@ -51,6 +51,10 @@ function app_main(): void
         lp_webhook((int)$m[1], $m[2]);
         return;
     }
+    if ($path === '/webhooks/vizible') {
+        lp_vizible_webhook();
+        return;
+    }
     if ($path === '/cron') {
         // optional web cron: /cron?key=...
         if (!hash_equals((string)cfg('cron_key', 'x'), (string)($_GET['key'] ?? ''))) {
@@ -100,6 +104,8 @@ function app_main(): void
         ['GET', '#^/app/admin/reports$#', 'page_admin_reports'],
         ['GET', '#^/app/admin/requests$#', 'page_admin_requests'],
         ['POST', '#^/app/admin/request$#', 'do_admin_request'],
+        ['GET', '#^/app/admin/vizible$#', 'page_admin_vizible'],
+        ['POST', '#^/app/admin/vizible$#', 'do_admin_vizible'],
         ['GET', '#^/app/admin/manager$#', 'page_admin_manager'],
         ['POST', '#^/app/admin/manager$#', 'do_admin_manager'],
         ['GET', '#^/app/manager$#', 'page_manager'],

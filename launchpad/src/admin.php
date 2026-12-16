@@ -45,7 +45,7 @@ function admin_tabs(string $active): string
     $open = (int)db_val("SELECT COUNT(*) FROM abuse_reports WHERE status='open'");
     $pend = (int)db_val("SELECT COUNT(*) FROM signup_requests WHERE status='pending'");
     $tabs = ['overview' => ['Overview', '/app/admin'], 'clients' => ['Clients & billing', '/app/admin/clients'], 'requests' => ['Requests' . ($pend ? ' (' . $pend . ')' : ''), '/app/admin/requests'],
-        'pages' => ['All pages', '/app/admin/pages'], 'reports' => ['Reports' . ($open ? ' (' . $open . ')' : ''), '/app/admin/reports'], 'emails' => ['Emails', '/app/admin/emails'], 'manager' => ['Manager', '/app/admin/manager']];
+        'pages' => ['All pages', '/app/admin/pages'], 'reports' => ['Reports' . ($open ? ' (' . $open . ')' : ''), '/app/admin/reports'], 'emails' => ['Emails', '/app/admin/emails'], 'vizible' => ['Vizible', '/app/admin/vizible'], 'manager' => ['Manager', '/app/admin/manager']];
     $h = '<div class="seg" style="margin-bottom:0;align-self:flex-start;flex-wrap:wrap">';
     foreach ($tabs as $k => [$l, $href]) {
         $h .= '<a class="segopt' . ($k === $active ? ' on' : '') . '" href="' . $href . '"><span>' . e($l) . '</span></a>';
@@ -729,4 +729,107 @@ function do_admin_manager(): void
         flash('ok', 'Manager login removed.');
     }
     redirect('/app/admin/manager');
+}
+
+
+/* ---------- Vizible payment webhook (capture mode: verify the signature and log, nothing else yet) ---------- */
+function vz_signature_ok(string $raw, string $sig, string $secret): bool
+{
+    $sig = trim($sig);
+    if ($sig === '' || $secret === '') {
+        return false;
+    }
+    if (stripos($sig, 'sha256=') === 0) {
+        $sig = substr($sig, 7);
+    }
+    $bin = hash_hmac('sha256', $raw, $secret, true);
+    return hash_equals(bin2hex($bin), strtolower($sig)) || hash_equals(base64_encode($bin), $sig);
+}
+
+function lp_vizible_webhook(): void
+{
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        http_response_code(405);
+        return;
+    }
+    $ip = client_ip();
+    if (!rate_hit('vzhook:' . $ip, 120, 600)) {
+        http_response_code(429);
+        return;
+    }
+    $raw = (string)($GLOBALS['LP_RAW_BODY'] ?? file_get_contents('php://input'));
+    $sig = (string)($_SERVER['HTTP_X_FYNBIT_SIGNATURE'] ?? '');
+    $secret = dec(lp_setting('vizible_secret'));
+    $ok = strlen($raw) <= 200000 && vz_signature_ok($raw, $sig, $secret);
+    $d = json_decode($raw, true);
+    $type = '';
+    $eid = '';
+    if (is_array($d)) {
+        foreach (['event', 'type', 'event_type', 'name'] as $k) {
+            if (isset($d[$k]) && is_string($d[$k])) {
+                $type = $d[$k];
+                break;
+            }
+        }
+        foreach (['id', 'event_id'] as $k) {
+            if (isset($d[$k]) && (is_string($d[$k]) || is_int($d[$k]))) {
+                $eid = (string)$d[$k];
+                break;
+            }
+        }
+    }
+    db_insert('webhook_events', [
+        'received_at' => now_utc(), 'source' => 'vizible', 'event_type' => clip($type, 78), 'event_id' => clip($eid, 118), 'sig_ok' => $ok ? 1 : 0,
+        'note' => $ok ? 'Logged only (capture mode)' : ($secret === '' ? 'Secret not saved in JoinPath yet' : 'Signature did not match'),
+        'body' => clip($raw, $ok ? 8000 : 500), 'ip' => $ip,
+    ]);
+    if (!$ok) {
+        http_response_code(401);
+        echo 'bad signature';
+        return;
+    }
+    header('Content-Type: text/plain');
+    echo 'ok';
+}
+
+function page_admin_vizible(): void
+{
+    require_admin();
+    $rows = db_all("SELECT * FROM webhook_events WHERE source='vizible' ORDER BY id DESC LIMIT 40");
+    layout_start('Vizible', 'admin', admin_tabs('vizible'));
+    $url = rtrim((string)cfg('app_url'), '/') . '/webhooks/vizible';
+    $has = lp_setting('vizible_secret') !== '';
+    echo '<div class="card"><h2 style="margin-top:0">Vizible payment webhook</h2><p class="muted" style="margin:0 0 14px">Paste this URL in Vizible (Webhook URL), and save the same signing secret here. JoinPath checks the <span class="mono">X-Fynbit-Signature</span> header of every request. '
+        . 'Right now it is in <strong>capture mode</strong>: deliveries are only logged below, no client is created or extended automatically.</p>'
+        . '<label style="display:grid;gap:6px;max-width:520px">Webhook URL for Vizible<input class="mono" style="width:100%;font-size:12px;padding-left:8px;padding-right:8px" readonly value="' . e($url) . '" onclick="this.select()"></label>'
+        . '<form method="post" action="/app/admin/vizible" style="margin-top:14px;max-width:520px">' . csrf_field()
+        . '<label>Signing secret from Vizible ' . ($has ? chip('ok', 'Saved') : chip('warn', 'Not saved')) . '<input name="secret" type="password" autocomplete="new-password" maxlength="120" placeholder="' . ($has ? 'Saved. Leave empty to keep it' : 'Paste the webhook secret here') . '"></label>'
+        . '<div style="margin-top:12px"><button class="btn" type="submit">Save secret</button></div></form></div>';
+    echo '<h2 style="margin:24px 0 6px">Recent deliveries</h2><p class="muted" style="margin:0 0 14px">Payload details are kept for 30 days. They contain buyer details, so only you can see them.</p><div class="reqs">';
+    if (!$rows) {
+        echo '<div class="req muted">Nothing yet. Press "Send Test" in Vizible after saving the URL and secret.</div>';
+    }
+    foreach ($rows as $r) {
+        $pretty = json_decode((string)$r['body'], true);
+        $body = is_array($pretty) ? json_encode($pretty, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : (string)$r['body'];
+        echo '<div class="req"><div class="req-top"><div><b class="mono" style="font-size:14px;word-break:break-all">' . e($r['event_type'] !== '' ? $r['event_type'] : '(no event name)') . '</b>'
+            . '<div class="muted" style="font-size:12.5px;margin-top:2px">' . e(to_local($r['received_at'], 'd M, H:i:s')) . ($r['event_id'] !== '' ? ' &middot; <span class="mono" style="word-break:break-all">' . e($r['event_id']) . '</span>' : '') . '</div></div>'
+            . '<div>' . ($r['sig_ok'] ? chip('ok', 'Valid') : chip('bad', 'Invalid')) . '</div></div>'
+            . '<div style="font-size:14px">' . e($r['note']) . '</div>'
+            . '<details><summary class="muted" style="cursor:pointer;font-size:13px">Show payload</summary><pre class="mono" style="white-space:pre-wrap;word-break:break-word;font-size:12px;margin:8px 0 0;max-height:320px;overflow:auto">' . e($body) . '</pre></details></div>';
+    }
+    echo '</div>';
+    layout_end();
+}
+
+function do_admin_vizible(): void
+{
+    require_admin();
+    csrf_check();
+    $secret = trim((string)($_POST['secret'] ?? ''));
+    if ($secret !== '') {
+        lp_setting_set('vizible_secret', enc(clip($secret, 120)));
+        flash('ok', 'Signing secret saved.');
+    }
+    redirect('/app/admin/vizible');
 }

@@ -58,6 +58,12 @@ function lp_migrate(): void
             'ALTER TABLE users ADD COLUMN is_manager TINYINT NOT NULL DEFAULT 0',
             'ALTER TABLE signup_requests ADD COLUMN handled_by VARCHAR(120) NOT NULL DEFAULT \'\'',
         ],
+        8 => [
+            'CREATE TABLE IF NOT EXISTS webhook_events (id ' . $pk . ', received_at DATETIME NOT NULL, source VARCHAR(20) NOT NULL DEFAULT \'vizible\', '
+                . 'event_type VARCHAR(80) NOT NULL DEFAULT \'\', event_id VARCHAR(120) NOT NULL DEFAULT \'\', sig_ok TINYINT NOT NULL DEFAULT 0, '
+                . 'note VARCHAR(200) NOT NULL DEFAULT \'\', body TEXT NOT NULL, ip VARCHAR(64) NOT NULL DEFAULT \'\')' . $tail,
+            'CREATE INDEX ix_webhook_events_id ON webhook_events (source, id)',
+        ],
     ];
     foreach ($steps as $n => $sqls) {
         if ($n <= $v) {

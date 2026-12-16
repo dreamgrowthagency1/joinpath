@@ -38,6 +38,7 @@ function cron_run(): void
         db_exec('DELETE FROM login_attempts WHERE created_at<?', [utc_plus(-86400)]);
         db_exec('DELETE FROM rate_limits WHERE window_start<?', [time() - 86400]);
         db_exec('DELETE FROM meta_events WHERE created_at<?', [utc_plus(-30 * 86400)]);
+        db_exec('DELETE FROM webhook_events WHERE received_at<?', [utc_plus(-30 * 86400)]);
     }
 }
 
