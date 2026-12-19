@@ -94,9 +94,9 @@ function inject_tracking(string $html, array $page): string
     // Branding sits at the very end of the page (not fixed), so it only shows once the visitor scrolls down.
     // Built-in pages take the page's own text colour; custom HTML gets a neutral strip because its colours are unknown.
     $style = $page['template'] === 'custom'
-        ? 'background:#F3F4F6;border-top:1px solid #E5E7EB;color:#6B7280;padding:14px 12px'
+        ? 'background:transparent;color:inherit;padding:18px 12px 24px'
         : 'color:inherit;padding:18px 12px 24px';
-    $lnk = $page['template'] === 'custom' ? 'color:#4B5563' : 'color:inherit';
+    $lnk = 'color:inherit';
     // The client can switch the "Built with JoinPath" credit off in Account. A small "Report abuse" link always stays.
     $credit = !empty($page['account_hide_branding']) ? ''
         : 'Built with JoinPath by <a href="' . e($app) . '/" rel="noopener" style="' . $lnk . ';text-decoration:none;font-weight:600">Dream Growth Agency</a> &middot; ';
@@ -109,8 +109,16 @@ function inject_tracking(string $html, array $page): string
         $report = str_replace('<div id="lp-brand" style="', '<div id="lp-brand" style="display:none;', $report)
             . '<script>(function(){var d=document,e=d.documentElement,b=d.getElementById("lp-brand");if(!b)return;'
             . 'b.style.display="block";e.appendChild(b);'
+            // Blend in: take the page's own background (or the last block's) and a readable text colour, no separate strip.
+            . 'function bg(x){var c=getComputedStyle(x).backgroundColor,m=c.match(/[\\d.]+/g);return m&&(m.length<4||+m[3]>.5)?m.slice(0,3).map(Number):null;}'
+            . 'function paint(){var x=d.body,n=[],k;if(!x)return;n.push(x);'
+            . 'for(;;){k=x.lastElementChild;while(k&&/^(SCRIPT|STYLE|NOSCRIPT|LINK)$/.test(k.tagName))k=k.previousElementSibling;'
+            . 'if(!k||k.getBoundingClientRect().width<innerWidth*.9)break;n.push(x=k);}'
+            . 'var c=null;for(var i=n.length-1;i>=0&&!c;i--)c=bg(n[i]);c=c||bg(e);'
+            . 'if(c){b.style.background="rgb("+c+")";b.style.color=(.299*c[0]+.587*c[1]+.114*c[2])<140?"#fff":"#000";}'
+            . 'else{b.style.background="transparent";b.style.color=getComputedStyle(d.body).color;}}'
             . 'function f(){b.style.position="absolute";b.style.left="0";b.style.top="0";'
-            . 'var h=Math.max(e.scrollHeight,d.body?d.body.scrollHeight:0);b.style.top=h+"px";}'
+            . 'var h=Math.max(e.scrollHeight,d.body?d.body.scrollHeight:0);b.style.top=h+"px";paint();}'
             . 'f();addEventListener("load",f);addEventListener("resize",f);setTimeout(f,600);setTimeout(f,2000);'
             . 'if(window.ResizeObserver&&d.body){new ResizeObserver(f).observe(d.body);}})();</script>';
     }
