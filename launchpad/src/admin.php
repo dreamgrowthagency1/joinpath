@@ -973,9 +973,19 @@ function lp_vizible_pay(): void
     }
     $raw = (string)($GLOBALS['LP_RAW_BODY'] ?? file_get_contents('php://input'));
     $key = dec(lp_setting('pay_key'));
-    $given = (string)($_SERVER['HTTP_X_JP_KEY'] ?? '');
-    $ok = $key !== '' && $given !== '' && hash_equals($key, $given) && strlen($raw) <= 100000;
     $d = json_decode($raw, true);
+    // The key normally comes in the X-JP-Key header. A "key" field in the JSON body works too (some senders mangle custom headers).
+    $given = trim((string)($_SERVER['HTTP_X_JP_KEY'] ?? ''));
+    if ($given === '' && is_array($d) && isset($d['key']) && is_string($d['key'])) {
+        $given = trim($d['key']);
+    }
+    $ok = $key !== '' && $given !== '' && hash_equals($key, $given) && strlen($raw) <= 100000;
+    if (is_array($d) && array_key_exists('key', $d)) {
+        $d2 = $d;
+        unset($d2['key']);
+        $raw = (string)json_encode($d2, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); // never store the key in the log
+        $d = $d2;
+    }
     if (!$ok) {
         pay_log('', '', 0, $key === '' ? 'No key generated in JoinPath yet' : 'Wrong or missing X-JP-Key', $raw === '' ? '' : substr($raw, 0, 500));
         http_response_code(401);
