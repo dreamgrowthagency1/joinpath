@@ -5,7 +5,7 @@ declare(strict_types=1);
 function lp_home_html(): string
 {
     $app = rtrim((string)cfg('app_url', ''), '/');
-    $buy = (string)cfg('buy_url', 'https://superprofile.bio/vp/joinpath-1-month');
+    $buy = (string)cfg('buy_url', 'https://dream-growth-agency.vizible.in/p/join-path-one-month-plan');
     $mail = support_email();
     $html = <<<'HTML'
 <!doctype html>

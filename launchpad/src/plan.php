@@ -17,7 +17,7 @@ const LP_GRACE_DAYS = 3;
 
 function buy_url(): string
 {
-    return (string)cfg('buy_url', 'https://superprofile.bio/vp/joinpath-1-month');
+    return (string)cfg('buy_url', 'https://dream-growth-agency.vizible.in/p/join-path-one-month-plan');
 }
 
 function plan_days_between(string $fromYmd, string $toYmd): int
