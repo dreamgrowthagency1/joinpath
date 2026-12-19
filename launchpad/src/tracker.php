@@ -15,7 +15,7 @@ function page_by_slug(string $slug): ?array
     if (!preg_match('/^[a-z0-9][a-z0-9-]{1,38}$/', $slug)) {
         return null;
     }
-    return db_one('SELECT p.*, a.status AS account_status, a.paid_until AS account_paid_until FROM pages p JOIN accounts a ON a.id=p.account_id WHERE p.slug=?', [$slug]);
+    return db_one('SELECT p.*, a.status AS account_status, a.paid_until AS account_paid_until, a.hide_branding AS account_hide_branding FROM pages p JOIN accounts a ON a.id=p.account_id WHERE p.slug=?', [$slug]);
 }
 
 function valid_pixel_id(string $id): bool
@@ -97,9 +97,12 @@ function inject_tracking(string $html, array $page): string
         ? 'background:#F3F4F6;border-top:1px solid #E5E7EB;color:#6B7280;padding:14px 12px'
         : 'color:inherit;padding:18px 12px 24px';
     $lnk = $page['template'] === 'custom' ? 'color:#4B5563' : 'color:inherit';
+    // The client can switch the "Built with JoinPath" credit off in Account. A small "Report abuse" link always stays.
+    $credit = !empty($page['account_hide_branding']) ? ''
+        : 'Built with JoinPath by <a href="' . e($app) . '/" rel="noopener" style="' . $lnk . ';text-decoration:none;font-weight:600">Dream Growth Agency</a> &middot; ';
     $report = '<div id="lp-brand" style="clear:both;box-sizing:border-box;width:100%;flex:0 0 auto;text-align:center;font:10.5px/1.5 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;letter-spacing:0;white-space:nowrap;' . $style . '">'
-        . '<span style="opacity:.7">Built with JoinPath by <a href="' . e($app) . '/" rel="noopener" style="' . $lnk . ';text-decoration:none;font-weight:600">Dream Growth Agency</a>'
-        . ' &middot; <a href="' . e($app . '/report?p=' . $page['slug']) . '" rel="noopener" style="' . $lnk . ';text-decoration:underline;white-space:nowrap">Report abuse</a></span></div>';
+        . '<span style="opacity:.7">' . $credit
+        . '<a href="' . e($app . '/report?p=' . $page['slug']) . '" rel="noopener" style="' . $lnk . ';text-decoration:underline;white-space:nowrap">Report abuse</a></span></div>';
     if ($page['template'] === 'custom') {
         // A client's own CSS may make <body> a flex/grid container, which would turn the footer into a layout item.
         // So it starts hidden and is moved out of <body>, after it, where it is always a plain block at the very end.

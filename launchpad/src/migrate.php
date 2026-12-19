@@ -70,6 +70,9 @@ function lp_migrate(): void
             'CREATE UNIQUE INDEX ux_remember_selector ON remember_tokens (selector)',
             'CREATE INDEX ix_remember_user ON remember_tokens (user_id)',
         ],
+        10 => [
+            'ALTER TABLE accounts ADD COLUMN hide_branding TINYINT NOT NULL DEFAULT 0',
+        ],
     ];
     foreach ($steps as $n => $sqls) {
         if ($n <= $v) {

@@ -129,7 +129,7 @@ function current_user(): ?array
                 $id = $rid;
             }
         }
-        $u = $id ? db_one('SELECT u.*, a.name AS account_name, a.status AS account_status, a.paid_until, a.renewed_at FROM users u JOIN accounts a ON a.id=u.account_id WHERE u.id=?', [$id]) : null;
+        $u = $id ? db_one('SELECT u.*, a.name AS account_name, a.status AS account_status, a.paid_until, a.renewed_at, a.hide_branding FROM users u JOIN accounts a ON a.id=u.account_id WHERE u.id=?', [$id]) : null;
     }
     return $u;
 }

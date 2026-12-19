@@ -5,6 +5,7 @@ CREATE TABLE accounts (
   name VARCHAR(160) NOT NULL,
   status VARCHAR(16) NOT NULL DEFAULT 'active',
   page_limit INT NOT NULL DEFAULT 5,
+  hide_branding TINYINT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL
 );
 

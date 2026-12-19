@@ -845,6 +845,13 @@ function page_account(): void
     if (!$q['unlimited']) {
         echo '<div class="card" style="max-width:520px"><h2>Pages</h2><p style="margin:0">' . $q['used'] . ' of ' . $q['limit'] . ' pages in use</p><p class="help" style="margin-top:6px">Live and draft pages count, paused pages do not. Need more? Email ' . e(support_email()) . '.</p></div>';
     }
+    if (!$u['is_admin'] && empty($u['is_manager'])) {
+        echo '<div class="card" style="max-width:520px"><h2>Page branding</h2><form method="post" action="/app/account">' . csrf_field()
+            . '<label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer;margin:0;font-weight:400"><input type="checkbox" name="hide_branding" value="1"' . (!empty($u['hide_branding']) ? ' checked' : '') . ' style="width:auto;margin:3px 0 0">'
+            . '<span>Hide &ldquo;Built with JoinPath&rdquo; on my pages</span></label>'
+            . '<p class="help" style="margin:8px 0 12px">Applies to all your pages. A small &ldquo;Report abuse&rdquo; link stays at the bottom.</p>'
+            . '<button class="btn" name="do" value="branding" type="submit">Save</button></form></div>';
+    }
     echo '<div class="card" style="max-width:520px"><h2>Change password</h2><form method="post" action="/app/account">' . csrf_field()
         . '<input type="text" name="username" value="' . e($u['email']) . '" autocomplete="username" readonly tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">'
         . '<div class="field"><label for="cur">Current password</label><input id="cur" name="current" type="password" autocomplete="current-password" required></div>'
@@ -858,6 +865,13 @@ function do_account(): void
 {
     $u = require_login();
     csrf_check();
+    if (($_POST['do'] ?? '') === 'branding') {
+        if (!$u['is_admin'] && empty($u['is_manager'])) {
+            db_update('accounts', (int)$u['account_id'], ['hide_branding' => !empty($_POST['hide_branding']) ? 1 : 0]);
+            flash('ok', !empty($_POST['hide_branding']) ? 'Branding is hidden on your pages.' : 'Branding is shown on your pages.');
+        }
+        redirect('/app/account');
+    }
     $cur = (string)($_POST['current'] ?? '');
     $new = (string)($_POST['new'] ?? '');
     if (!password_verify($cur, $u['password_hash'])) {
