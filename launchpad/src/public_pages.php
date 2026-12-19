@@ -127,7 +127,7 @@ function do_app_terms(): void
 }
 
 
-/* ---------- welcome: after the SuperProfile payment ---------- */
+/* ---------- welcome: after the payment ---------- */
 function welcome_form(string $error = '', array $old = []): void
 {
     session_boot();
@@ -167,13 +167,18 @@ function do_welcome(): void
         welcome_form('Please fill your name, a valid email and the phone or email used for the payment.', $old);
         return;
     }
+    $auto = db_one("SELECT id FROM signup_requests WHERE email=? AND status='created' AND handled_by='Auto (Vizible)' AND handled_at>?", [$old['email'], gmdate('Y-m-d H:i:s', time() - 3 * 86400)]);
+    if ($auto) {
+        public_shell('Already active', '<h1 style="font-size:30px;margin-bottom:8px">You are all set!</h1><p>Your payment was received and your JoinPath account is active. We emailed your login details to <strong>' . e($old['email']) . '</strong>. Check your inbox and spam folder.</p><p class="muted">Nothing is missing. If the email does not arrive within a few minutes, write to <a href="mailto:' . e(support_email()) . '" style="text-decoration:underline">' . e(support_email()) . '</a>.</p>');
+        return;
+    }
     $dup = db_one("SELECT id FROM signup_requests WHERE email=? AND status='pending'", [$old['email']]);
     if (!$dup) {
         $id = db_insert('signup_requests', ['name' => clip($old['name'], 110), 'email' => clip($old['email'], 190), 'business' => clip($old['business'], 150),
             'pay_ref' => clip($old['pay_ref'], 190), 'ip' => clip(client_ip(), 64), 'status' => 'pending', 'created_at' => now_utc()]);
         lp_mail(support_email(), 'New JoinPath sign-up request #' . $id,
             "Someone filled the welcome form after paying.\n\nName: " . $old['name'] . "\nEmail: " . $old['email'] . "\nBusiness: " . $old['business'] . "\nPayment ref: " . $old['pay_ref']
-            . "\n\nCheck the payment on SuperProfile, then approve: " . rtrim((string)cfg('app_url'), '/') . '/app/admin/requests');
+            . "\n\nCheck the payment in the payment dashboard, then approve: " . rtrim((string)cfg('app_url'), '/') . '/app/admin/requests');
     }
     public_shell('Received', '<h1 style="font-size:30px;margin-bottom:8px">Got it, thank you!</h1><p>We will check your payment and send your login details to <strong>' . e($old['email']) . '</strong>, usually within an hour.</p><p class="muted">If you do not hear from us, write to <a href="mailto:' . e(support_email()) . '" style="text-decoration:underline">' . e(support_email()) . '</a>.</p>');
 }

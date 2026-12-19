@@ -55,6 +55,10 @@ function app_main(): void
         lp_vizible_webhook();
         return;
     }
+    if ($path === '/webhooks/vizible-pay') {
+        lp_vizible_pay();
+        return;
+    }
     if ($path === '/cron') {
         // optional web cron: /cron?key=...
         if (!hash_equals((string)cfg('cron_key', 'x'), (string)($_GET['key'] ?? ''))) {

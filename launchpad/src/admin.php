@@ -798,19 +798,35 @@ function lp_vizible_webhook(): void
 function page_admin_vizible(): void
 {
     require_admin();
-    $rows = db_all("SELECT * FROM webhook_events WHERE source='vizible' ORDER BY id DESC LIMIT 40");
+    $rows = db_all("SELECT * FROM webhook_events WHERE source IN ('vizible','vizible-pay') ORDER BY id DESC LIMIT 40");
     layout_start('Vizible', 'admin', admin_tabs('vizible'));
     $url = rtrim((string)cfg('app_url'), '/') . '/webhooks/vizible';
     $has = lp_setting('vizible_secret') !== '';
-    echo '<div class="card"><h2 style="margin-top:0">Vizible payment webhook</h2><p class="muted" style="margin:0 0 14px">Paste this URL in Vizible (Webhook URL), and save the same signing secret here. JoinPath checks the <span class="mono">X-Fynbit-Signature</span> header of every request. '
+    $payUrl = rtrim((string)cfg('app_url'), '/') . '/webhooks/vizible-pay';
+    $hasKey = lp_setting('pay_key') !== '';
+    $auto = lp_setting('pay_auto') === '1';
+    $nk = $_SESSION['new_pay_key'] ?? '';
+    unset($_SESSION['new_pay_key']);
+    echo '<div class="card"><h2 style="margin-top:0">Auto-activation (payment to login)</h2><p class="muted" style="margin:0 0 14px;max-width:640px">In Vizible, add an <strong>HTTP Request</strong> step to the JoinPath automation (event: Payment Completed). JoinPath then creates the client, or adds 30 days, and emails the login by itself. '
+        . 'While it is <strong>off</strong>, requests are only checked and logged as a dry run (nothing is created).</p>'
+        . ($nk !== '' ? '<div class="flash ok" role="status" style="margin-bottom:14px">New key (shown once, copy it now): <b class="mono" style="word-break:break-all;user-select:all">' . e($nk) . '</b></div>' : '')
+        . '<label style="display:grid;gap:6px;max-width:520px">URL for the Vizible HTTP Request<input class="mono" style="width:100%;font-size:12px;padding-left:8px;padding-right:8px" readonly value="' . e($payUrl) . '" onclick="this.select()"></label>'
+        . '<p class="muted" style="margin:12px 0 0;font-size:13.5px">Header name: <span class="mono">X-JP-Key</span> &middot; Key: ' . ($hasKey ? chip('ok', 'Created') : chip('warn', 'Not created')) . '</p>'
+        . '<form method="post" action="/app/admin/vizible" style="margin-top:12px;max-width:520px">' . csrf_field()
+        . '<label>Plans (rupees:pages, comma separated)<input style="width:100%" name="pay_tiers" value="' . e(implode(',', array_map(fn($a, $p) => $a . ':' . $p, array_keys(pay_tiers()), pay_tiers()))) . '" maxlength="120"></label>'
+        . '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><button class="btn" name="do" value="tiers" type="submit">Save plans</button>'
+        . '<button class="btn ghost" name="do" value="newkey" type="submit">' . ($hasKey ? 'Make a new key' : 'Create key') . '</button>'
+        . '<button class="btn ' . ($auto ? 'ghost' : '') . '" name="do" value="' . ($auto ? 'autooff' : 'autoon') . '" type="submit">' . ($auto ? 'Turn auto-activation OFF' : 'Turn auto-activation ON') . '</button></div>'
+        . '<p style="margin:12px 0 0">' . ($auto ? chip('ok', 'ON: payments activate clients automatically') : chip('warn', 'OFF: dry run only')) . '</p></form></div>';
+    echo '<details class="card" style="margin-top:16px"><summary style="cursor:pointer;font-weight:600">Old Fynbit signature webhook (capture only, not needed)</summary><p style="margin:12px 0 0"></p><p class="muted" style="margin:0 0 14px">Paste this URL in Vizible (Webhook URL), and save the same signing secret here. JoinPath checks the <span class="mono">X-Fynbit-Signature</span> header of every request. '
         . 'Right now it is in <strong>capture mode</strong>: deliveries are only logged below, no client is created or extended automatically.</p>'
         . '<label style="display:grid;gap:6px;max-width:520px">Webhook URL for Vizible<input class="mono" style="width:100%;font-size:12px;padding-left:8px;padding-right:8px" readonly value="' . e($url) . '" onclick="this.select()"></label>'
         . '<form method="post" action="/app/admin/vizible" style="margin-top:14px;max-width:520px">' . csrf_field()
         . '<label>Signing secret from Vizible ' . ($has ? chip('ok', 'Saved') : chip('warn', 'Not saved')) . '<input name="secret" type="password" autocomplete="new-password" maxlength="120" placeholder="' . ($has ? 'Saved. Leave empty to keep it' : 'Paste the webhook secret here') . '"></label>'
-        . '<div style="margin-top:12px"><button class="btn" type="submit">Save secret</button></div></form></div>';
+        . '<div style="margin-top:12px"><button class="btn" type="submit">Save secret</button></div></form></details>';
     echo '<h2 style="margin:24px 0 6px">Recent deliveries</h2><p class="muted" style="margin:0 0 14px">Payload details are kept for 30 days. They contain buyer details, so only you can see them.</p><div class="reqs">';
     if (!$rows) {
-        echo '<div class="req muted">Nothing yet. Press "Send Test" in Vizible after saving the URL and secret.</div>';
+        echo '<div class="req muted">Nothing yet. Payments from Vizible show up here.</div>';
     }
     foreach ($rows as $r) {
         $pretty = json_decode((string)$r['body'], true);
@@ -825,10 +841,197 @@ function page_admin_vizible(): void
     layout_end();
 }
 
+/* ---------- Vizible automation -> JoinPath: activate the client when the payment completes ---------- */
+/** "1000:5,4000:30" -> [1000=>5, 4000=>30]  (amount in rupees => pages) */
+function pay_tiers(): array
+{
+    $raw = lp_setting('pay_tiers') ?: '1000:5,4000:30';
+    $out = [];
+    foreach (explode(',', $raw) as $part) {
+        if (preg_match('/^\s*(\d{1,7})\s*:\s*(\d{1,3})\s*$/', $part, $m) && (int)$m[2] > 0) {
+            $out[(int)$m[1]] = (int)$m[2];
+        }
+    }
+    ksort($out);
+    return $out ?: [1000 => 5];
+}
+
+/** Pick the first usable value, ignoring empty strings and unresolved {{templates}}. */
+function pay_pick(array $d, array $keys): string
+{
+    foreach ($keys as $k) {
+        $v = $d;
+        foreach (explode('.', $k) as $part) {
+            $v = is_array($v) && array_key_exists($part, $v) ? $v[$part] : null;
+        }
+        if (is_string($v) || is_int($v) || is_float($v)) {
+            $v = trim((string)$v);
+            if ($v !== '' && strpos($v, '{{') === false && strtolower($v) !== 'null' && strtolower($v) !== 'undefined') {
+                return $v;
+            }
+        }
+    }
+    return '';
+}
+
+/** Rupees from "4000", "4,000.00", "INR 4,000" or paise (400000) when that matches a plan. Returns -1 when unreadable. */
+function pay_amount(string $raw, array $tiers): int
+{
+    $n = preg_replace('/[^0-9.]/', '', str_replace(',', '', $raw));
+    if ($n === '' || !is_numeric($n)) {
+        return -1;
+    }
+    $v = (float)$n;
+    if (!isset($tiers[(int)round($v)]) && $v >= 100 && isset($tiers[(int)round($v / 100)])) {
+        $v = $v / 100;
+    }
+    return (int)round($v);
+}
+
+function pay_log(string $type, string $eid, int $ok, string $note, string $body): void
+{
+    db_insert('webhook_events', [
+        'received_at' => now_utc(), 'source' => 'vizible-pay', 'event_type' => clip($type, 78), 'event_id' => clip($eid, 118), 'sig_ok' => $ok,
+        'note' => clip($note, 195), 'body' => clip($body, 8000), 'ip' => clip(client_ip(), 64),
+    ]);
+}
+
+/**
+ * Core of the auto-activation. Pure enough to test: takes the decoded JSON, returns [status, note].
+ * status: activated | renewed | dry | ignored | refund | duplicate | error
+ */
+function pay_process(array $d, bool $live): array
+{
+    $tiers = pay_tiers();
+    $event = strtolower(pay_pick($d, ['event', 'type', 'event_type', 'trigger']));
+    $email = strtolower(pay_pick($d, ['email', 'customer_email', 'buyer_email', 'customer.email', 'data.customer.email']));
+    $name = pay_pick($d, ['name', 'customer_name', 'customer.name', 'data.customer.name']);
+    $phone = pay_pick($d, ['phone', 'customer_phone', 'mobile', 'customer.phone', 'data.customer.phone']);
+    $order = pay_pick($d, ['order', 'order_id', 'order_number', 'orderNumber', 'order.orderNumber', 'data.order.orderNumber']);
+    $amountRaw = pay_pick($d, ['amount', 'total', 'order_total', 'payment_amount', 'order.total', 'payment.amount']);
+    if (strpos($event, 'refund') !== false) {
+        lp_mail(support_email(), 'JoinPath: refund event from Vizible', "Vizible reported a refund.\n\nOrder: $order\nEmail: $email\nPhone: $phone\nAmount: $amountRaw\n\nNothing was changed in JoinPath. If the client should lose access, suspend the account in Admin > Clients & billing.", support_email());
+        return ['refund', 'Refund reported. Admin emailed, nothing changed.'];
+    }
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        return ['error', 'No valid buyer email in the request (got: ' . ($email !== '' ? $email : 'nothing') . ')'];
+    }
+    $amount = pay_amount($amountRaw, $tiers);
+    if ($amount < 0) {
+        return ['error', 'Amount missing or unreadable (' . $amountRaw . '). Add the amount to the request body.'];
+    }
+    if (!isset($tiers[$amount])) {
+        return ['ignored', 'Amount INR ' . $amount . ' is not a JoinPath plan (' . implode(', ', array_keys($tiers)) . '). Ignored.'];
+    }
+    $pages = $tiers[$amount];
+    if ($order !== '' && db_one("SELECT id FROM webhook_events WHERE source='vizible-pay' AND event_id=? AND note LIKE 'DONE:%'", [$order])) {
+        return ['duplicate', 'Order ' . $order . ' was already handled.'];
+    }
+    if (db_one('SELECT id FROM users WHERE email=? AND (is_admin=1 OR is_manager=1)', [$email])) {
+        return ['error', 'That email is a staff login. Not touched.'];
+    }
+    $existing = db_one('SELECT u.account_id, u.name, a.page_limit, a.paid_until FROM users u JOIN accounts a ON a.id=u.account_id WHERE u.email=?', [$email]);
+    if (!$live) {
+        return ['dry', ($existing ? 'WOULD RENEW ' : 'WOULD CREATE ') . $email . ' for ' . $pages . ' pages (INR ' . $amount . ', order ' . ($order ?: '?') . '). Auto-activation is OFF.'];
+    }
+    $done = ['handled_at' => now_utc(), 'handled_by' => 'Auto (Vizible)'];
+    if ($existing) {
+        $aid = (int)$existing['account_id'];
+        $new = plan_extend($aid);
+        if ($pages > (int)$existing['page_limit']) {
+            db_update('accounts', $aid, ['page_limit' => $pages]);
+        }
+        $sent = plan_mail_renewed((string)($existing['name'] ?: $name), $email, $new);
+        $status = 'renewed';
+        $note = 'DONE: renewed ' . $email . ' until ' . ymd_label($new) . ', ' . $pages . ' pages' . ($sent ? '' : ' (EMAIL FAILED)');
+    } else {
+        $pw = temp_password();
+        $paid = plan_add_days(local_today(), 30);
+        $aid = db_insert('accounts', ['name' => clip($name !== '' ? $name : $email, 150), 'status' => 'active', 'page_limit' => $pages, 'paid_until' => $paid, 'renewed_at' => local_today(), 'created_at' => now_utc()]);
+        db_insert('users', ['account_id' => $aid, 'email' => clip($email, 190), 'name' => clip($name, 110), 'password_hash' => password_hash($pw, PASSWORD_DEFAULT), 'is_admin' => 0, 'lang' => 'en', 'created_at' => now_utc()]);
+        $sent = plan_mail_welcome($name, $email, $pw, $paid);
+        $status = 'activated';
+        $note = 'DONE: created ' . $email . ' until ' . ymd_label($paid) . ', ' . $pages . ' pages' . ($sent ? '' : ' (EMAIL FAILED)');
+    }
+    db_exec("UPDATE signup_requests SET status='created', account_id=?, handled_at=?, handled_by=? WHERE email=? AND status='pending'", [$aid, $done['handled_at'], $done['handled_by'], $email]);
+    db_insert('signup_requests', ['name' => clip($name, 110), 'email' => clip($email, 190), 'business' => '', 'pay_ref' => clip($order !== '' ? $order : ($phone !== '' ? $phone : 'vizible'), 190),
+        'ip' => '', 'status' => 'created', 'account_id' => $aid, 'created_at' => now_utc()] + $done);
+    lp_mail(support_email(), 'JoinPath auto-activation: ' . $email, $note . "\nOrder: $order\nPhone: $phone\nAmount: INR $amount", support_email());
+    return [$status, $note];
+}
+
+function lp_vizible_pay(): void
+{
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        http_response_code(405);
+        return;
+    }
+    $ip = client_ip();
+    if (!rate_hit('vzpay:' . $ip, 120, 600)) {
+        http_response_code(429);
+        return;
+    }
+    $raw = (string)($GLOBALS['LP_RAW_BODY'] ?? file_get_contents('php://input'));
+    $key = dec(lp_setting('pay_key'));
+    $given = (string)($_SERVER['HTTP_X_JP_KEY'] ?? '');
+    $ok = $key !== '' && $given !== '' && hash_equals($key, $given) && strlen($raw) <= 100000;
+    $d = json_decode($raw, true);
+    if (!$ok) {
+        pay_log('', '', 0, $key === '' ? 'No key generated in JoinPath yet' : 'Wrong or missing X-JP-Key', $raw === '' ? '' : substr($raw, 0, 500));
+        http_response_code(401);
+        echo 'bad key';
+        return;
+    }
+    if (!is_array($d)) {
+        pay_log('', '', 1, 'Body is not JSON', $raw);
+        http_response_code(400);
+        echo 'bad json';
+        return;
+    }
+    $live = lp_setting('pay_auto') === '1';
+    try {
+        [$status, $note] = pay_process($d, $live);
+    } catch (Throwable $e) {
+        error_log('pay_process: ' . $e->getMessage());
+        $status = 'error';
+        $note = 'Server error: ' . $e->getMessage();
+    }
+    $order = pay_pick($d, ['order', 'order_id', 'order_number', 'orderNumber', 'order.orderNumber', 'data.order.orderNumber']);
+    pay_log($status, $status === 'activated' || $status === 'renewed' ? $order : '', 1, ($status === 'error' ? 'ERROR: ' : ($status === 'ignored' || $status === 'duplicate' || $status === 'dry' ? strtoupper($status) . ': ' : '')) . $note, $raw);
+    if ($status === 'error') {
+        lp_mail(support_email(), 'JoinPath: a payment could not be activated automatically', $note . "\n\nPlease handle it by hand: " . rtrim((string)cfg('app_url'), '/') . "/app/admin/vizible\n\nPayload:\n" . clip($raw, 1500), support_email());
+    }
+    header('Content-Type: application/json');
+    echo json_encode(['ok' => $status !== 'error', 'status' => $status]);
+}
+
 function do_admin_vizible(): void
 {
     require_admin();
     csrf_check();
+    $do = (string)($_POST['do'] ?? '');
+    if ($do === 'newkey') {
+        $k = random_hex(24);
+        lp_setting_set('pay_key', enc($k));
+        $_SESSION['new_pay_key'] = $k;
+        flash('ok', 'Key created. Copy it into the Vizible HTTP Request header.');
+        redirect('/app/admin/vizible');
+    }
+    if ($do === 'tiers') {
+        $t = trim((string)($_POST['pay_tiers'] ?? ''));
+        lp_setting_set('pay_tiers', clip($t, 120));
+        flash('ok', 'Plans saved: ' . implode(', ', array_map(fn($a, $p) => 'INR ' . $a . ' = ' . $p . ' pages', array_keys(pay_tiers()), pay_tiers())));
+        redirect('/app/admin/vizible');
+    }
+    if ($do === 'autoon' || $do === 'autooff') {
+        if ($do === 'autoon' && lp_setting('pay_key') === '') {
+            flash('bad', 'Create the key first.');
+        } else {
+            lp_setting_set('pay_auto', $do === 'autoon' ? '1' : '0');
+            flash('ok', $do === 'autoon' ? 'Auto-activation is ON.' : 'Auto-activation is OFF (dry run).');
+        }
+        redirect('/app/admin/vizible');
+    }
     $secret = trim((string)($_POST['secret'] ?? ''));
     if ($secret !== '') {
         lp_setting_set('vizible_secret', enc(clip($secret, 120)));
