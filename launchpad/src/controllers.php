@@ -466,7 +466,7 @@ function page_page_form(int $id = 0): void
         . '<div class="help">Create a bot in BotFather and paste its token. Stored encrypted.</div></div>'
         . $field('Channel or group', 'chat_ref', (string)$g('chat_ref'), 'Use @channelname. For a private channel, leave this empty, add the bot as admin and we detect it.' . ($page && $page['chat_title'] ? ' Connected: <strong>' . e($page['chat_title']) . '</strong>' : ''), 'text', false, '@yourchannel')
         . '<div class="help">The bot must be an admin with permission to invite users via link.</div></div>';
-    $eo = (string)$g('event_on', $page['event_on'] ?? 'join');
+    $eo = (string)$g('event_on', $page['event_on'] ?? 'request');
     echo '<div class="field"><label for="f_event_on">Send the Meta event</label><select id="f_event_on" name="event_on">'
         . '<option value="request"' . ($eo === 'request' ? ' selected' : '') . '>When the visitor sends the join request</option>'
         . '<option value="join"' . ($eo === 'join' ? ' selected' : '') . '>When the visitor actually joins (after approval)</option></select>'
