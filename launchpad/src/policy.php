@@ -12,6 +12,16 @@ const LP_REPORT_REASONS = [
     'other' => 'Something else',
 ];
 
+function support_telegram(): string
+{
+    return ltrim((string)cfg('support_telegram', 'joinpathsupport'), '@');
+}
+
+function support_telegram_url(): string
+{
+    return 'https://t.me/' . support_telegram();
+}
+
 function support_email(): string
 {
     return (string)cfg('support_email', 'dreamgrowthagency1@gmail.com');

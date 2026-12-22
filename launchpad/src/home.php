@@ -7,6 +7,8 @@ function lp_home_html(): string
     $app = rtrim((string)cfg('app_url', ''), '/');
     $buy = (string)cfg('buy_url', 'https://dream-growth-agency.vizible.in/p/join-path-one-month-plan');
     $mail = support_email();
+    $tg = support_telegram_url();
+    $tgName = '@' . support_telegram();
     $html = <<<'HTML'
 <!doctype html>
 <html lang="en">
@@ -224,7 +226,7 @@ footer .legal{width:100%;max-width:none;font-size:13.5px;color:#667A96;border-to
 <body>
 <header class="nav"><div class="wrap">
  <a class="brand" href="#top" aria-label="JoinPath home"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#0D1B2A"/><path d="M8 21c5 0 4-10 9-10s3 6 7 6" fill="none" stroke="#2F6FEB" stroke-width="2.6" stroke-linecap="round"/><circle cx="24" cy="17" r="3.2" fill="#12C29B"/></svg>JoinPath</a>
- <nav aria-label="Main"><ul><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#pricing">Pricing</a></li><li><a href="#faq">FAQ</a></li></ul></nav>
+ <nav aria-label="Main"><ul><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#pricing">Pricing</a></li><li><a href="#faq">FAQ</a></li><li><a href="{{TG}}" target="_blank" rel="noopener">Support</a></li></ul></nav>
  <div class="act"><a class="login" href="{{APP}}/login">Log in</a><a class="btn sm" href="{{BUY}}">Get started</a></div>
 </div></header>
 
@@ -321,10 +323,10 @@ footer .legal{width:100%;max-width:none;font-size:13.5px;color:#667A96;border-to
    <li><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="#DDF3EC"/><path d="M6 10.3l2.6 2.5 5.4-5.6" fill="none" stroke="#0E9F7E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Personal one-time Telegram invite links</li>
    <li><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="#DDF3EC"/><path d="M6 10.3l2.6 2.5 5.4-5.6" fill="none" stroke="#0E9F7E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Join tracking sent to your own Meta Pixel</li>
    <li><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="#DDF3EC"/><path d="M6 10.3l2.6 2.5 5.4-5.6" fill="none" stroke="#0E9F7E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Setup health checks and a joins dashboard</li>
-   <li><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="#DDF3EC"/><path d="M6 10.3l2.6 2.5 5.4-5.6" fill="none" stroke="#0E9F7E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Support by email</li>
+   <li><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="#DDF3EC"/><path d="M6 10.3l2.6 2.5 5.4-5.6" fill="none" stroke="#0E9F7E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Support on Telegram and email</li>
   </ul>
   <a class="btn join" href="{{BUY}}">Get started</a>
-  <p class="fine">Secure checkout on SuperProfile. After paying, you fill in a short form and we create your login, usually within an hour.</p>
+  <p class="fine">Secure checkout on Vizible. After paying, your login is emailed to you automatically.</p>
  </div>
 </div></section>
 
@@ -350,11 +352,11 @@ footer .legal{width:100%;max-width:none;font-size:13.5px;color:#667A96;border-to
 <footer><div class="wrap">
  <div><div class="brand"><svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#16283D"/><path d="M8 21c5 0 4-10 9-10s3 6 7 6" fill="none" stroke="#2F6FEB" stroke-width="2.6" stroke-linecap="round"/><circle cx="24" cy="17" r="3.2" fill="#12C29B"/></svg>JoinPath</div>
   <p>Join tracking for Telegram channel ads. Built and run by Dream Growth Agency.</p></div>
- <nav aria-label="Footer"><a href="{{APP}}/login">Log in</a><a href="{{APP}}/terms">Terms</a><a href="{{APP}}/privacy">Privacy</a><a href="{{APP}}/refund">Refunds</a><a href="{{APP}}/report">Report abuse</a><a href="mailto:{{MAIL}}">{{MAIL}}</a></nav>
+ <nav aria-label="Footer"><a href="{{APP}}/login">Log in</a><a href="{{APP}}/terms">Terms</a><a href="{{APP}}/privacy">Privacy</a><a href="{{APP}}/refund">Refunds</a><a href="{{APP}}/report">Report abuse</a><a href="{{TG}}" target="_blank" rel="noopener">Telegram {{TGNAME}}</a><a href="mailto:{{MAIL}}">{{MAIL}}</a></nav>
  <p class="legal">© Dream Growth Agency. JoinPath is an independent product and is not affiliated with, endorsed by or sponsored by Meta Platforms, Inc. or Telegram. Facebook, Instagram and Meta are trademarks of Meta Platforms, Inc. Telegram is a trademark of its owner.</p>
 </div></footer>
 </body>
 </html>
 HTML;
-    return str_replace(['{{APP}}', '{{BUY}}', '{{MAIL}}'], [e($app), e($buy), e($mail)], $html);
+    return str_replace(['{{APP}}', '{{BUY}}', '{{MAIL}}', '{{TGNAME}}', '{{TG}}'], [e($app), e($buy), e($mail), e($tgName), e($tg)], $html);
 }

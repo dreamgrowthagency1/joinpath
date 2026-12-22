@@ -339,7 +339,7 @@ function page_pages(): void
     if (!$q['unlimited']) {
         echo '<p class="muted" style="margin:0 0 14px">' . ($q['full'] ? page_limit_message($q) : 'Pages in use: ' . $q['used'] . ' of ' . $q['limit'] . '. Paused pages do not count.') . '</p>';
     }
-    echo '<div class="card" style="padding-bottom:12px"><div class="scroll"><table style="min-width:620px"><thead><tr><th>Page</th><th>Address</th><th>Status</th><th>Channel</th><th></th></tr></thead><tbody>';
+    echo '<div class="card" style="padding-bottom:12px"><div class="scroll"><table style="min-width:720px"><thead><tr><th>Page</th><th>Address</th><th>Status</th><th>Channel</th><th></th></tr></thead><tbody>';
     if (!$pages) {
         echo '<tr><td colspan="5" class="muted">No pages yet.</td></tr>';
     }
@@ -347,9 +347,10 @@ function page_pages(): void
         $url = 'https://' . $p['slug'] . '.' . cfg('pages_domain', 'joinpath.in');
         $st = ['live' => ['ok', 'Live'], 'draft' => ['mute', 'Draft'], 'paused' => ['warn', 'Paused']][$p['status']] ?? ['mute', $p['status']];
         echo '<tr><td style="font-weight:600">' . e($p['name']) . '</td><td><a class="mono" href="' . e($url) . '" target="_blank" rel="noopener">' . e($p['slug'] . '.' . cfg('pages_domain')) . '</a></td><td>'
-            . chip($st[0], $st[1]) . '</td><td>' . e($p['chat_title'] ?: 'Not connected') . '</td><td class="r"><a class="btn ghost sm" href="/app/pages/' . $p['id'] . '">Edit</a> ' . ($q['full'] ? '' : '<a class="btn ghost sm" href="/app/pages/new?copy=' . $p['id'] . '">Duplicate</a>') . '</td></tr>';
+            . chip($st[0], $st[1]) . '</td><td>' . e($p['chat_title'] ?: 'Not connected') . '</td><td class="r"><button class="btn ghost sm" type="button" data-copy="' . e($url) . '">Copy link</button> <a class="btn ghost sm" href="/app/pages/' . $p['id'] . '">Edit</a> ' . ($q['full'] ? '' : '<a class="btn ghost sm" href="/app/pages/new?copy=' . $p['id'] . '">Duplicate</a>') . '</td></tr>';
     }
     echo '</tbody></table></div></div>';
+    echo '<script>document.querySelectorAll("[data-copy]").forEach(function(b){b.onclick=function(){var t=b.getAttribute("data-copy"),o=b.textContent;function ok(){b.textContent="Copied";setTimeout(function(){b.textContent=o},1600)}function old(){var a=document.createElement("textarea");a.value=t;a.style.position="fixed";a.style.opacity="0";document.body.appendChild(a);a.select();try{document.execCommand("copy")}catch(e){}document.body.removeChild(a);ok()}if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(ok,old)}else{old()}}})</script>';
     layout_end();
 }
 

@@ -244,6 +244,7 @@ function layout_start(string $title, string $active = '', string $topRight = '')
     foreach ($nav as [$key, $label, $ic, $href]) {
         echo '<a class="nav' . ($key === $active ? ' on' : '') . '" href="' . $href . '">' . icon($ic) . e($label) . '</a>';
     }
+    echo '<a class="nav" href="' . e(support_telegram_url()) . '" target="_blank" rel="noopener">' . icon('send') . 'Support</a>';
     $plan = ($u['is_admin'] || !empty($u['is_manager'])) ? null : plan_info(['status' => $u['account_status'] ?? 'active', 'paid_until' => $u['paid_until'] ?? null, 'renewed_at' => $u['renewed_at'] ?? null]);
     echo '<div class="who"><b>' . e($u['account_name']) . '</b><span>' . e($u['email']) . '</span>'
         . ($plan && $plan['state'] !== 'none' && $plan['state'] !== 'suspended' ? '<a class="planline ' . e($plan['state']) . '" href="/app/account">Plan · ' . e($plan['left'] >= 0 ? ($plan['left'] === 0 ? 'ends today' : $plan['left'] . ' days left') : 'ended') . '</a>' : '')
@@ -266,7 +267,7 @@ function plan_banner_html(?array $p): string
     $btn = ' <a class="btn sm" style="margin-left:8px" href="' . e(buy_url()) . '" target="_blank" rel="noopener">Renew plan</a>';
     if ($p['state'] === 'expiring') {
         $t = $p['left'] === 0 ? 'Your plan ends today (' . $end . ').' : 'Your plan ends on ' . $end . ' (' . $p['left'] . ($p['left'] === 1 ? ' day' : ' days') . ' left).';
-        return '<div class="flash warn" role="status"><strong>' . $t . '</strong> Renew to keep your pages online. After paying, fill the short form on the page you land on.' . $btn . '</div>';
+        return '<div class="flash warn" role="status"><strong>' . $t . '</strong> Renew to keep your pages online. Pay with the email you log in with and your plan extends automatically.' . $btn . '</div>';
     }
     if ($p['state'] === 'grace') {
         return '<div class="flash bad" role="alert"><strong>Your plan ended on ' . $end . '.</strong> Your pages stay online until ' . ymd_label($p['grace_end']) . '. Renew now to avoid downtime.' . $btn . '</div>';
