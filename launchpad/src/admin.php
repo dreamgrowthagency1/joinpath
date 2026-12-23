@@ -323,35 +323,124 @@ function page_admin_emails(): void
     layout_end();
 }
 
+/** Sort choices for Admin > All pages: key => [label]. */
+const LP_PAGE_SORTS = [
+    'flag' => 'Needs check first',
+    'new' => 'Newest first',
+    'old' => 'Oldest first',
+    'v7' => 'Most visits, last 7 days',
+    'vall' => 'Most visits, all time',
+    'j7' => 'Most joins, last 7 days',
+    'jall' => 'Most joins, all time',
+    'name' => 'Page name A to Z',
+    'client' => 'Client A to Z',
+];
+
 function page_admin_pages(): void
 {
     require_admin();
     $d7 = gmdate('Y-m-d H:i:s', time() - 7 * 86400);
-    $vis = $jn = [];
+    $q = trim(mb_substr((string)($_GET['q'] ?? ''), 0, 80));
+    $sort = (string)($_GET['sort'] ?? 'flag');
+    if (!isset(LP_PAGE_SORTS[$sort])) {
+        $sort = 'flag';
+    }
+    $status = (string)($_GET['status'] ?? '');
+    if (!in_array($status, ['live', 'draft', 'paused'], true)) {
+        $status = '';
+    }
+
+    $where = [];
+    $args = [];
+    if ($status !== '') {
+        $where[] = 'p.status=?';
+        $args[] = $status;
+    }
+    if ($q !== '') {
+        $like = '%' . str_replace(['|', '%', '_'], ['||', '|%', '|_'], $q) . '%';
+        $where[] = "(p.name LIKE ? ESCAPE '|' OR p.slug LIKE ? ESCAPE '|' OR p.chat_title LIKE ? ESCAPE '|' OR a.name LIKE ? ESCAPE '|' OR EXISTS (SELECT 1 FROM users u WHERE u.account_id=p.account_id AND (u.email LIKE ? ESCAPE '|' OR u.name LIKE ? ESCAPE '|')))";
+        array_push($args, $like, $like, $like, $like, $like, $like);
+    }
+    $sqlWhere = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+    $total = (int)db_val('SELECT COUNT(*) FROM pages');
+    $rows = db_all('SELECT p.*, a.name AS account_name, a.status AS account_status FROM pages p JOIN accounts a ON a.id=p.account_id' . $sqlWhere . ' LIMIT 2000', $args);
+
+    $v7 = $vAll = $j7 = $jAll = $emails = [];
+    foreach (db_all('SELECT page_id a, COUNT(*) n FROM visitors GROUP BY page_id') as $r) {
+        $vAll[(int)$r['a']] = (int)$r['n'];
+    }
     foreach (db_all('SELECT page_id a, COUNT(*) n FROM visitors WHERE first_seen>=? GROUP BY page_id', [$d7]) as $r) {
-        $vis[(int)$r['a']] = $r['n'];
+        $v7[(int)$r['a']] = (int)$r['n'];
+    }
+    foreach (db_all('SELECT page_id a, COUNT(*) n FROM joins GROUP BY page_id') as $r) {
+        $jAll[(int)$r['a']] = (int)$r['n'];
     }
     foreach (db_all('SELECT page_id a, COUNT(*) n FROM joins WHERE joined_at>=? GROUP BY page_id', [$d7]) as $r) {
-        $jn[(int)$r['a']] = $r['n'];
+        $j7[(int)$r['a']] = (int)$r['n'];
     }
-    $rows = db_all('SELECT p.*, a.name AS account_name, a.status AS account_status FROM pages p JOIN accounts a ON a.id=p.account_id ORDER BY (p.flag_note<>\'\') DESC, p.id DESC LIMIT 300');
+    foreach (db_all('SELECT account_id a, email FROM users ORDER BY id') as $r) {
+        $emails[(int)$r['a']][] = $r['email'];
+    }
+
+    $cmp = [
+        'flag' => fn($x, $y) => [($y['flag_note'] !== '') <=> ($x['flag_note'] !== ''), $y['id'] <=> $x['id']],
+        'new' => fn($x, $y) => [strcmp((string)$y['created_at'], (string)$x['created_at']), $y['id'] <=> $x['id']],
+        'old' => fn($x, $y) => [strcmp((string)$x['created_at'], (string)$y['created_at']), $x['id'] <=> $y['id']],
+        'v7' => fn($x, $y) => [($v7[(int)$y['id']] ?? 0) <=> ($v7[(int)$x['id']] ?? 0), $y['id'] <=> $x['id']],
+        'vall' => fn($x, $y) => [($vAll[(int)$y['id']] ?? 0) <=> ($vAll[(int)$x['id']] ?? 0), $y['id'] <=> $x['id']],
+        'j7' => fn($x, $y) => [($j7[(int)$y['id']] ?? 0) <=> ($j7[(int)$x['id']] ?? 0), $y['id'] <=> $x['id']],
+        'jall' => fn($x, $y) => [($jAll[(int)$y['id']] ?? 0) <=> ($jAll[(int)$x['id']] ?? 0), $y['id'] <=> $x['id']],
+        'name' => fn($x, $y) => [strcasecmp((string)$x['name'], (string)$y['name']), $x['id'] <=> $y['id']],
+        'client' => fn($x, $y) => [strcasecmp((string)$x['account_name'], (string)$y['account_name']), $y['id'] <=> $x['id']],
+    ][$sort];
+    usort($rows, function ($x, $y) use ($cmp) {
+        $r = $cmp($x, $y);
+        return $r[0] !== 0 ? $r[0] : $r[1];
+    });
+    $found = count($rows);
+    $rows = array_slice($rows, 0, 500);
+
+    $back = http_build_query(array_filter(['q' => $q, 'sort' => $sort === 'flag' ? '' : $sort, 'status' => $status], fn($v) => $v !== ''));
     layout_start('All pages', 'admin', admin_tabs('pages'));
-    echo '<div class="card" style="padding-bottom:12px"><div class="scroll"><table style="min-width:860px"><thead><tr><th>Page</th><th>Client</th><th>Status</th><th>Word check</th><th class="r">Visits 7d</th><th class="r">Joins 7d</th><th></th></tr></thead><tbody>';
+    $so = '';
+    foreach (LP_PAGE_SORTS as $k => $label) {
+        $so .= '<option value="' . e($k) . '"' . ($k === $sort ? ' selected' : '') . '>' . e($label) . '</option>';
+    }
+    $sto = '';
+    foreach (['' => 'All statuses', 'live' => 'Live', 'draft' => 'Draft', 'paused' => 'Paused'] as $k => $label) {
+        $sto .= '<option value="' . e($k) . '"' . ($k === $status ? ' selected' : '') . '>' . e($label) . '</option>';
+    }
+    echo '<form method="get" action="/app/admin/pages" class="card" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px">'
+        . '<input type="search" name="q" value="' . e($q) . '" placeholder="Search client name, email, page or channel" aria-label="Search pages" style="flex:1 1 260px;min-width:200px">'
+        . '<select name="sort" aria-label="Sort by" style="width:auto" onchange="this.form.submit()">' . $so . '</select>'
+        . '<select name="status" aria-label="Status" style="width:auto" onchange="this.form.submit()">' . $sto . '</select>'
+        . '<button class="btn" type="submit">Search</button>'
+        . ($q !== '' || $status !== '' || $sort !== 'flag' ? '<a class="btn ghost" href="/app/admin/pages">Clear</a>' : '')
+        . '</form>';
+    echo '<p class="muted" style="margin:0 0 10px">' . ($found === $total ? number_format($total) . ' pages' : number_format($found) . ' of ' . number_format($total) . ' pages match') . ($found > 500 ? ', showing the first 500' : '') . '.</p>';
+    echo '<div class="card" style="padding-bottom:12px"><div class="scroll"><table style="min-width:1080px"><thead><tr><th>Page</th><th>Client</th><th>Created</th><th>Status</th><th>Word check</th><th class="r">Visits 7d</th><th class="r">Visits all</th><th class="r">Joins 7d</th><th class="r">Joins all</th><th></th></tr></thead><tbody>';
     if (!$rows) {
-        echo '<tr><td colspan="7" class="muted">No pages yet.</td></tr>';
+        echo '<tr><td colspan="10" class="muted">' . ($total ? 'No pages match. Try a different search.' : 'No pages yet.') . '</td></tr>';
     }
     foreach ($rows as $p) {
         $url = 'https://' . $p['slug'] . '.' . cfg('pages_domain', 'joinpath.in');
         $st = ['live' => ['ok', 'Live'], 'draft' => ['mute', 'Draft'], 'paused' => ['warn', 'Paused']][$p['status']] ?? ['mute', $p['status']];
         $id = (int)$p['id'];
-        echo '<tr><td style="font-weight:600">' . e($p['name']) . '<div><a class="mono" href="' . e($url) . '" target="_blank" rel="noopener">' . e($p['slug']) . '</a></div></td><td>' . e($p['account_name']) . ($p['account_status'] === 'suspended' ? ' ' . chip('bad', 'Suspended') : '') . '</td><td>' . chip($st[0], $st[1]) . '</td>'
+        $em = $emails[(int)$p['account_id']] ?? [];
+        $who = $em ? $em[0] : $p['account_name'];
+        echo '<tr><td style="font-weight:600">' . e($p['name']) . '<div><a class="mono" href="' . e($url) . '" target="_blank" rel="noopener">' . e($p['slug']) . '</a></div>'
+            . ($p['chat_title'] !== '' ? '<div class="muted" style="font-size:12px;font-weight:400">' . e($p['chat_title']) . '</div>' : '') . '</td>'
+            . '<td><a href="/app/admin/pages?q=' . e(rawurlencode($who)) . '" title="Show all pages of this client" style="font-weight:600">' . e($p['account_name']) . '</a>'
+            . ($p['account_status'] === 'suspended' ? ' ' . chip('bad', 'Suspended') : '')
+            . ($em ? '<div class="muted" style="font-size:12px">' . e(implode(', ', array_slice($em, 0, 2))) . '</div>' : '') . '</td>'
+            . '<td style="white-space:nowrap">' . e(to_local((string)$p['created_at'], 'd M Y')) . '</td><td>' . chip($st[0], $st[1]) . '</td>'
             . '<td>' . ($p['flag_note'] !== '' ? chip('warn', 'Check') . '<div class="muted" style="font-size:12px;margin-top:4px;max-width:240px">' . e($p['flag_note']) . '</div>' : chip('ok', 'Clean')) . '</td>'
-            . '<td class="r">' . number_format((int)($vis[$id] ?? 0)) . '</td><td class="r">' . number_format((int)($jn[$id] ?? 0)) . '</td><td class="r">'
-            . '<form method="post" action="/app/admin/page" style="display:flex;gap:6px;justify-content:flex-end">' . csrf_field() . '<input type="hidden" name="page_id" value="' . $id . '">'
+            . '<td class="r">' . number_format($v7[$id] ?? 0) . '</td><td class="r">' . number_format($vAll[$id] ?? 0) . '</td><td class="r">' . number_format($j7[$id] ?? 0) . '</td><td class="r">' . number_format($jAll[$id] ?? 0) . '</td><td class="r">'
+            . '<form method="post" action="/app/admin/page" style="display:flex;gap:6px;justify-content:flex-end">' . csrf_field() . '<input type="hidden" name="page_id" value="' . $id . '"><input type="hidden" name="back" value="' . e($back) . '">'
             . ($p['status'] === 'live' ? '<button class="btn danger sm" name="do" value="pause" type="submit">Pause</button>' : '<button class="btn ghost sm" name="do" value="live" type="submit">Make live</button>')
             . '</form></td></tr>';
     }
-    echo '</tbody></table></div></div><p class="muted">"Check" means the page text has words that often break Meta or SEBI rules. It is only a hint. Open the page and judge for yourself.</p>';
+    echo '</tbody></table></div></div><p class="muted">"Check" means the page text has words that often break Meta or SEBI rules. It is only a hint. Open the page and judge for yourself. Click a client name to see only that client\'s pages.</p>';
     layout_end();
 }
 
@@ -504,7 +593,8 @@ function do_admin_page(): void
             flash('ok', 'Page is live again.');
         }
     }
-    redirect('/app/admin/pages');
+    $back = (string)($_POST['back'] ?? '');
+    redirect('/app/admin/pages' . (preg_match('/^[A-Za-z0-9%&=+._~-]{1,200}$/', $back) ? '?' . $back : ''));
 }
 
 function do_admin_report(): void
