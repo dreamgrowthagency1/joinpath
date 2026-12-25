@@ -95,6 +95,7 @@ function app_main(): void
         ['GET', '#^/app/account$#', 'page_account'],
         ['POST', '#^/app/account$#', 'do_account'],
         ['GET', '#^/report$#', 'page_report'],
+        ['GET', '#^/app/support$#', 'page_support'],
         ['POST', '#^/report$#', 'do_report'],
         ['GET', '#^/terms$#', 'page_terms_doc'],
         ['GET', '#^/privacy$#', 'page_privacy_doc'],
@@ -831,6 +832,19 @@ function do_health_test(): void
 }
 
 /* ======================================================= account */
+function page_support(): void
+{
+    require_login();
+    layout_start('Support', 'support');
+    echo '<div class="card" style="max-width:560px"><h2>Need help?</h2><p class="muted" style="margin-top:-8px">Write to us on Telegram. It is the fastest way to reach us.</p>'
+        . '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 8px">'
+        . '<a class="btn" href="' . e(support_telegram_url()) . '" target="_blank" rel="noopener">Message us on Telegram</a>'
+        . '<a class="btn ghost" href="' . e(support_channel_url()) . '" target="_blank" rel="noopener">Join our Telegram channel</a></div>'
+        . '<p class="help" style="margin:12px 0 0">Direct message: @' . e(support_telegram()) . '. The channel has updates and offers.</p>'
+        . '<p class="help" style="margin:8px 0 0">You can also email <a href="mailto:' . e(support_email()) . '" style="text-decoration:underline">' . e(support_email()) . '</a>.</p></div>';
+    layout_end();
+}
+
 function page_account(): void
 {
     $u = require_login();

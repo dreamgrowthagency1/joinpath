@@ -9,6 +9,7 @@ function lp_home_html(): string
     $mail = support_email();
     $tg = support_telegram_url();
     $tgName = '@' . support_telegram();
+    $ch = support_channel_url();
     $html = <<<'HTML'
 <!doctype html>
 <html lang="en">
@@ -352,11 +353,11 @@ footer .legal{width:100%;max-width:none;font-size:13.5px;color:#667A96;border-to
 <footer><div class="wrap">
  <div><div class="brand"><svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#16283D"/><path d="M8 21c5 0 4-10 9-10s3 6 7 6" fill="none" stroke="#2F6FEB" stroke-width="2.6" stroke-linecap="round"/><circle cx="24" cy="17" r="3.2" fill="#12C29B"/></svg>JoinPath</div>
   <p>Join tracking for Telegram channel ads. Built and run by Dream Growth Agency.</p></div>
- <nav aria-label="Footer"><a href="{{APP}}/login">Log in</a><a href="{{APP}}/terms">Terms</a><a href="{{APP}}/privacy">Privacy</a><a href="{{APP}}/refund">Refunds</a><a href="{{APP}}/report">Report abuse</a><a href="{{TG}}" target="_blank" rel="noopener">Telegram {{TGNAME}}</a><a href="mailto:{{MAIL}}">{{MAIL}}</a></nav>
+ <nav aria-label="Footer"><a href="{{APP}}/login">Log in</a><a href="{{APP}}/terms">Terms</a><a href="{{APP}}/privacy">Privacy</a><a href="{{APP}}/refund">Refunds</a><a href="{{APP}}/report">Report abuse</a><a href="{{TG}}" target="_blank" rel="noopener">Message us on Telegram</a><a href="{{CH}}" target="_blank" rel="noopener">Join our Telegram channel</a><a href="mailto:{{MAIL}}">{{MAIL}}</a></nav>
  <p class="legal">© Dream Growth Agency. JoinPath is an independent product and is not affiliated with, endorsed by or sponsored by Meta Platforms, Inc. or Telegram. Facebook, Instagram and Meta are trademarks of Meta Platforms, Inc. Telegram is a trademark of its owner.</p>
 </div></footer>
 </body>
 </html>
 HTML;
-    return str_replace(['{{APP}}', '{{BUY}}', '{{MAIL}}', '{{TGNAME}}', '{{TG}}'], [e($app), e($buy), e($mail), e($tgName), e($tg)], $html);
+    return str_replace(['{{APP}}', '{{BUY}}', '{{MAIL}}', '{{TGNAME}}', '{{TG}}', '{{CH}}'], [e($app), e($buy), e($mail), e($tgName), e($tg), e($ch)], $html);
 }

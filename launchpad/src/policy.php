@@ -14,12 +14,17 @@ const LP_REPORT_REASONS = [
 
 function support_telegram(): string
 {
-    return ltrim((string)cfg('support_telegram', 'joinpathsupport'), '@');
+    return ltrim((string)cfg('support_telegram', 'joinpathsupports'), '@');
 }
 
 function support_telegram_url(): string
 {
     return 'https://t.me/' . support_telegram();
+}
+
+function support_channel_url(): string
+{
+    return (string)cfg('support_channel', 'https://t.me/+gP4vea5RAGo5OGU1');
 }
 
 function support_email(): string

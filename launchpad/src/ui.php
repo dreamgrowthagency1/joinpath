@@ -233,6 +233,7 @@ function layout_start(string $title, string $active = '', string $topRight = '')
         if ($u['is_admin']) {
             $nav[] = ['admin', 'Admin', 'building', '/app/admin'];
         }
+        $nav[] = ['support', 'Support', 'send', '/app/support'];
         $nav[] = ['account', 'Account', 'user', '/app/account'];
     }
     echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -244,7 +245,6 @@ function layout_start(string $title, string $active = '', string $topRight = '')
     foreach ($nav as [$key, $label, $ic, $href]) {
         echo '<a class="nav' . ($key === $active ? ' on' : '') . '" href="' . $href . '">' . icon($ic) . e($label) . '</a>';
     }
-    echo '<a class="nav" href="' . e(support_telegram_url()) . '" target="_blank" rel="noopener">' . icon('send') . 'Support</a>';
     $plan = ($u['is_admin'] || !empty($u['is_manager'])) ? null : plan_info(['status' => $u['account_status'] ?? 'active', 'paid_until' => $u['paid_until'] ?? null, 'renewed_at' => $u['renewed_at'] ?? null]);
     echo '<div class="who"><b>' . e($u['account_name']) . '</b><span>' . e($u['email']) . '</span>'
         . ($plan && $plan['state'] !== 'none' && $plan['state'] !== 'suspended' ? '<a class="planline ' . e($plan['state']) . '" href="/app/account">Plan · ' . e($plan['left'] >= 0 ? ($plan['left'] === 0 ? 'ends today' : $plan['left'] . ' days left') : 'ended') . '</a>' : '')

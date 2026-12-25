@@ -44,9 +44,10 @@ function report_form(string $slugPrefill = '', string $error = '', array $old = 
         . '<div class="field"><label for="r_page">Page address</label><input id="r_page" name="page" type="text" value="' . e($val) . '" placeholder="name.' . e($domain) . '" required autocomplete="off"></div>'
         . '<div class="field"><label for="r_reason">What is the problem?</label><select id="r_reason" name="reason" required><option value="">Choose one</option>' . $reasons . '</select></div>'
         . '<div class="field"><label for="r_details">Details</label><textarea id="r_details" name="details" required maxlength="2000" placeholder="What did you see? What was promised?">' . e($old['details'] ?? '') . '</textarea></div>'
-        . '<div class="field"><label for="r_email">Your email (optional)</label><input id="r_email" name="email" type="email" value="' . e($old['email'] ?? '') . '" autocomplete="email"><div class="help">Only if you want us to reply. We do not share it with the page owner.</div></div>'
+        . '<div class="field"><label for="r_email">Your email (required)</label><input id="r_email" name="email" type="email" value="' . e($old['email'] ?? '') . '" autocomplete="email" required><div class="help">We may write to you to check your report. We do not share it with the page owner.</div></div>'
         . '<div style="position:absolute;left:-9999px" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></div>'
-        . '<input type="hidden" name="ts" value="' . time() . '"><button class="btn" type="submit">Send report</button></form>', true);
+        . '<input type="hidden" name="ts" value="' . time() . '"><button class="btn" type="submit">Send report</button></form>'
+        . '<div class="flash warn" role="note" style="margin-top:20px"><strong>Please report real problems only.</strong> We receive some fake and repeated reports, often sent to harm a competitor. Every report is checked by a person before any page is paused, and we keep the email and network address of each report. False reports are ignored, and we may stop accepting reports from senders who keep sending them.</div>', true);
 }
 
 function page_report(): void
@@ -73,7 +74,11 @@ function do_report(): void
         report_form('', 'Please give the page address, choose a reason and write at least a short description.', $old);
         return;
     }
-    if ($old['email'] !== '' && !filter_var($old['email'], FILTER_VALIDATE_EMAIL)) {
+    if ($old['email'] === '') {
+        report_form('', 'Please enter your email address. We need it to check your report.', $old);
+        return;
+    }
+    if (!filter_var($old['email'], FILTER_VALIDATE_EMAIL)) {
         report_form('', 'That email address does not look right.', $old);
         return;
     }
@@ -91,9 +96,9 @@ function do_report(): void
         'status' => 'open', 'admin_note' => '', 'created_at' => now_utc(),
     ]);
     lp_mail(support_email(), 'Abuse report #' . $id . ': ' . ($slug ?: 'unknown page'),
-        "A page was reported on JoinPath.\n\nPage: " . $old['page'] . "\nReason: " . LP_REPORT_REASONS[$old['reason']] . "\nFrom: " . ($old['email'] ?: 'not given')
+        "A page was reported on JoinPath.\n\nPage: " . $old['page'] . "\nReason: " . LP_REPORT_REASONS[$old['reason']] . "\nFrom: " . $old['email']
         . "\n\n" . $old['details'] . "\n\nReview it: " . rtrim((string)cfg('app_url'), '/') . '/app/admin/reports', $old['email']);
-    public_shell('Report sent', '<h1 style="font-size:30px;margin-bottom:8px">Thank you</h1><p>We received your report and will review it. If you gave an email, we may write to you.</p><p><a class="btn ghost" href="/">Back</a></p>');
+    public_shell('Report sent', '<h1 style="font-size:30px;margin-bottom:8px">Thank you</h1><p>We received your report and will review it. We may write to you at the email you gave.</p><p><a class="btn ghost" href="/">Back</a></p>');
 }
 
 /* ---------- terms acceptance for customers ---------- */
