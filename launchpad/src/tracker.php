@@ -99,7 +99,7 @@ function inject_tracking(string $html, array $page): string
     $lnk = 'color:inherit';
     // The client can switch the "Built with JoinPath" credit off in Account. A small "Report abuse" link always stays.
     $credit = !empty($page['account_hide_branding']) ? ''
-        : 'Built with JoinPath by <a href="' . e($app) . '/" rel="noopener" style="' . $lnk . ';text-decoration:none;font-weight:600">Dream Growth Agency</a> &middot; ';
+        : 'Built with <a href="' . e($app) . '/" rel="noopener" style="' . $lnk . ';text-decoration:none;font-weight:600">JoinPath</a> &middot; ';
     $report = '<div id="lp-brand" style="clear:both;box-sizing:border-box;width:100%;flex:0 0 auto;text-align:center;font:10.5px/1.5 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;letter-spacing:0;white-space:nowrap;' . $style . '">'
         . '<span style="opacity:.7">' . $credit
         . '<a href="' . e($app . '/report?p=' . $page['slug']) . '" rel="noopener" style="' . $lnk . ';text-decoration:underline;white-space:nowrap">Report abuse</a></span></div>';
