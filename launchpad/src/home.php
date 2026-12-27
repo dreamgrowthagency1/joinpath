@@ -284,7 +284,7 @@ footer .legal{width:100%;max-width:none;font-size:13.5px;color:#667A96;border-to
  </ol>
  <div class="vidwrap" id="video">
   <h3>Watch the full setup, start to finish</h3>
-  <video controls preload="metadata" playsinline poster="/assets/joinpath-how-to-use.jpg?v=1"><source src="/assets/joinpath-how-to-use.mp4?v=1" type="video/mp4"></video>
+  <video controls preload="metadata" playsinline poster="{{APP}}/assets/joinpath-how-to-use.jpg?v=1"><source src="{{APP}}/assets/joinpath-how-to-use.mp4?v=1" type="video/mp4"></video>
   <p>About 5 minutes. In Hindi, with captions on screen. It also shows how to use your own HTML page.</p>
  </div>
 </div></section>
