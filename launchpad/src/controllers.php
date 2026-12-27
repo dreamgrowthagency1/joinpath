@@ -96,6 +96,7 @@ function app_main(): void
         ['POST', '#^/app/account$#', 'do_account'],
         ['GET', '#^/report$#', 'page_report'],
         ['GET', '#^/app/support$#', 'page_support'],
+        ['GET', '#^/app/how-to$#', 'page_howto'],
         ['POST', '#^/report$#', 'do_report'],
         ['GET', '#^/terms$#', 'page_terms_doc'],
         ['GET', '#^/privacy$#', 'page_privacy_doc'],
@@ -842,6 +843,36 @@ function page_support(): void
         . '<a class="btn ghost" href="' . e(support_channel_url()) . '" target="_blank" rel="noopener">Join our Telegram channel</a></div>'
         . '<p class="help" style="margin:12px 0 0">Direct message: @' . e(support_telegram()) . '. The channel has updates and offers.</p>'
         . '<p class="help" style="margin:8px 0 0">You can also email <a href="mailto:' . e(support_email()) . '" style="text-decoration:underline">' . e(support_email()) . '</a>.</p></div>';
+    layout_end();
+}
+
+function page_howto(): void
+{
+    require_login();
+    layout_start('How to use', 'howto');
+    $v = '1';
+    $ch = [[0, 'Intro and how it works', 'How it works'], [33, 'What you need', 'What you need'], [53, 'Log in and open Pages', 'Log in'], [77, 'Page name and address', 'Basics'], [91, 'Connect Meta', 'Meta'],
+        [104, 'Connect Telegram and join settings', 'Telegram'], [132, 'Built-in page designs', 'Design'], [143, 'Your own HTML page', 'Custom HTML'], [191, 'Save, Setup health and go live', 'Go live'],
+        [230, 'The link to use in your ad', 'Ad link'], [251, 'Joins and Reconciliation', 'Reports'], [278, 'Common mistakes', 'Mistakes']];
+    echo '<div class="card" style="max-width:1000px"><h2>Watch: set up JoinPath step by step</h2>'
+        . '<p class="muted" style="margin-top:-8px">About 5 minutes. The video is in Hindi, with Hinglish captions on the screen.</p>'
+        . '<video id="howto-video" controls preload="metadata" playsinline poster="/assets/joinpath-how-to-use.jpg?v=' . $v . '" style="width:100%;border-radius:12px;background:#0a0f1e;display:block;margin:14px 0 4px">'
+        . '<source src="/assets/joinpath-how-to-use.mp4?v=' . $v . '" type="video/mp4">Your browser cannot play this video.</video>'
+        . '<p class="help" style="margin:8px 0 6px">Jump to a part:</p><div style="display:flex;flex-wrap:wrap;gap:8px">';
+    foreach ($ch as [$t, $title, $short]) {
+        echo '<button type="button" class="btn ghost" style="padding:6px 12px;font-size:13px" data-t="' . (int)$t . '" title="' . e($title) . '">' . e(sprintf('%d:%02d', intdiv($t, 60), $t % 60)) . ' · ' . e($short) . '</button>';
+    }
+    echo '</div></div>';
+    echo '<div class="card" style="max-width:1000px"><h2>Using your own HTML page</h2>'
+        . '<p class="muted" style="margin-top:-8px">On the page form, open <b>Page design</b>, choose <b>My own HTML</b>, then load your .html file or paste the code. Three rules:</p>'
+        . '<ol style="margin:12px 0 0 20px;padding:0;line-height:1.7">'
+        . '<li>Link your button to your t.me address, or add <code>data-lp-join</code> to any button or link. JoinPath swaps in a personal invite link for each visitor.</li>'
+        . '<li>Images and fonts must be online, with full <code>https://</code> addresses. Files on your computer will not load.</li>'
+        . '<li>Remove your own Pixel code. JoinPath adds the Pixel you saved on the page and removes any other.</li></ol>'
+        . '<p class="help" style="margin-top:12px">Keep the file under 600 KB. After you save, press <b>View page</b> to check it, then run <b>Setup health</b>.</p></div>';
+    echo '<div class="card" style="max-width:1000px"><h2>Still stuck?</h2><p class="muted" style="margin-top:-8px">Write to us on Telegram or open the Support page.</p>'
+        . '<a class="btn" href="/app/support">Open Support</a></div>';
+    echo '<script>(function(){var v=document.getElementById("howto-video");if(!v)return;document.querySelectorAll("[data-t]").forEach(function(b){b.addEventListener("click",function(){v.currentTime=parseInt(b.getAttribute("data-t"),10)||0;var p=v.play();if(p&&p.catch)p.catch(function(){});v.scrollIntoView({behavior:"smooth",block:"center"})})})})();</script>';
     layout_end();
 }
 

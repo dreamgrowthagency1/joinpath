@@ -186,6 +186,7 @@ function icon(string $name, int $size = 18): string
         'eye' => 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
         'link' => 'M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1',
         'send' => 'M22 2L11 13M22 2l-7 20-4-9-9-4z',
+        'play' => 'M6 4l14 8-14 8zM3 3v0',
         'check' => 'M5 12l5 5 9-10',
         'alert' => 'M12 9v4M12 17h.01M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z',
         'x' => 'M6 6l12 12M18 6L6 18',
@@ -233,6 +234,7 @@ function layout_start(string $title, string $active = '', string $topRight = '')
         if ($u['is_admin']) {
             $nav[] = ['admin', 'Admin', 'building', '/app/admin'];
         }
+        $nav[] = ['howto', 'How to use', 'play', '/app/how-to'];
         $nav[] = ['support', 'Support', 'send', '/app/support'];
         $nav[] = ['account', 'Account', 'user', '/app/account'];
     }

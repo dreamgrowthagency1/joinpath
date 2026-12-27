@@ -96,6 +96,10 @@ p{margin:0}
 .sec.alt{background:#fff;border-block:1px solid var(--line)}
 .sec h2{font-size:clamp(32px,4.4vw,52px);font-weight:800;letter-spacing:-.035em;max-width:16em}
 .sec .sub{color:var(--mute);font-size:19px;max-width:36em;margin-top:18px;line-height:1.55}
+.vidwrap{margin-top:56px;max-width:980px}
+.vidwrap h3{font-size:22px;font-weight:700;letter-spacing:-.02em;margin-bottom:14px}
+.vidwrap video{width:100%;display:block;border-radius:var(--r);border:1px solid var(--line);background:#0A0F1E}
+.vidwrap p{color:var(--mute);margin-top:12px;font-size:15px}
 
 /* problem */
 .lanes{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:48px}
@@ -278,6 +282,11 @@ footer .legal{width:100%;max-width:none;font-size:13.5px;color:#667A96;border-to
   <li><span class="n">3</span><b>Run your ads</b><p>Point your Meta ads at your JoinPath page address.</p></li>
   <li><span class="n">4</span><b>Watch joins arrive</b><p>See each join in your dashboard and in Ads Manager as a conversion.</p></li>
  </ol>
+ <div class="vidwrap" id="video">
+  <h3>Watch the full setup, start to finish</h3>
+  <video controls preload="metadata" playsinline poster="/assets/joinpath-how-to-use.jpg?v=1"><source src="/assets/joinpath-how-to-use.mp4?v=1" type="video/mp4"></video>
+  <p>About 5 minutes. In Hindi, with captions on screen. It also shows how to use your own HTML page.</p>
+ </div>
 </div></section>
 
 <section class="sec alt" id="features"><div class="wrap">
