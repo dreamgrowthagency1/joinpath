@@ -42,7 +42,7 @@ function plan_chip(array $a): string
 
 function admin_tabs(string $active): string
 {
-    $open = (int)db_val("SELECT COUNT(*) FROM abuse_reports WHERE status='open'");
+    $open = (int)db_val("SELECT COUNT(*) FROM abuse_reports WHERE status IN ('open','awaiting')");
     $pend = (int)db_val("SELECT COUNT(*) FROM signup_requests WHERE status='pending'");
     $tabs = ['overview' => ['Overview', '/app/admin'], 'clients' => ['Clients & billing', '/app/admin/clients'], 'requests' => ['Requests' . ($pend ? ' (' . $pend . ')' : ''), '/app/admin/requests'],
         'pages' => ['All pages', '/app/admin/pages'], 'reports' => ['Reports' . ($open ? ' (' . $open . ')' : ''), '/app/admin/reports'], 'emails' => ['Emails', '/app/admin/emails'], 'vizible' => ['Vizible', '/app/admin/vizible'], 'manager' => ['Manager', '/app/admin/manager']];
@@ -139,7 +139,8 @@ function page_admin(): void
         $n[$a['plan']['state']]++;
     }
     $pend = $cnt("SELECT COUNT(*) FROM signup_requests WHERE status='pending'");
-    $openReports = $cnt("SELECT COUNT(*) FROM abuse_reports WHERE status='open'");
+    $openReports = $cnt("SELECT COUNT(*) FROM abuse_reports WHERE status IN ('open','awaiting')");
+    $reportsToApprove = $cnt("SELECT COUNT(*) FROM abuse_reports WHERE status='open'");
     $failing = $cnt("SELECT COUNT(DISTINCT page_id) FROM health_checks WHERE status='bad'");
     $pagesLive = $cnt("SELECT COUNT(*) FROM pages WHERE status='live'");
     $pagesAll = $cnt('SELECT COUNT(*) FROM pages');
@@ -187,7 +188,7 @@ function page_admin(): void
     }
     if ($openReports) {
         $rows++;
-        echo '<div class="row"><div class="t"><b>' . $openReports . ' abuse ' . ($openReports === 1 ? 'report' : 'reports') . ' open</b><small>Someone reported a page.</small></div><a class="btn sm" href="/app/admin/reports">Review</a></div>';
+        echo '<div class="row"><div class="t"><b>' . $openReports . ' abuse ' . ($openReports === 1 ? 'report' : 'reports') . ' open</b><small>' . ($reportsToApprove ? $reportsToApprove . ' waiting for you to approve the details-request email.' : 'Waiting for the reporter to reply.') . '</small></div><a class="btn sm" href="/app/admin/reports">Review</a></div>';
     }
     if ($failing) {
         $rows++;
@@ -444,25 +445,64 @@ function page_admin_pages(): void
     layout_end();
 }
 
+/** Ready-to-send email that asks a reporter for the details we need. Nothing is sent until the admin approves it. */
+function report_info_mail_draft(array $r): array
+{
+    $id = (int)$r['id'];
+    $domain = (string)cfg('pages_domain', 'joinpath.in');
+    $slug = (string)$r['slug'];
+    $isSlug = (bool)preg_match('/^[a-z0-9][a-z0-9-]{1,38}$/', $slug);
+    $pageTxt = $isSlug ? $slug . '.' . $domain : $slug;
+    $reason = LP_REPORT_REASONS[$r['reason']] ?? (string)$r['reason'];
+    $subject = 'Your JoinPath abuse report #' . $id . ': we need a few more details';
+    $body = "Hello,\n\n"
+        . "Thank you for reporting a page hosted on JoinPath (report #" . $id . "). We take every report seriously and want to look into it properly.\n\n"
+        . "What we have so far:\nPage: " . ($pageTxt !== '' ? $pageTxt : 'not given') . "\nReason you chose: " . $reason . "\n\n"
+        . "To investigate, please reply to this email with the following:\n\n"
+        . "1. The full address of the page you are reporting (for example, name." . $domain . ")\n"
+        . "2. What exactly the problem is, and which part of the page shows it\n"
+        . "3. Screenshots or any other proof you have, such as payment receipts or chat messages\n"
+        . "4. If the page is using your name, logo or content: how you are connected to the original brand\n"
+        . "5. The date and time you first saw the page\n\n"
+        . "Please note that reports are checked against the details you provide, and false or misleading reports may be ignored. Once we have this information, we will review the page and act on it as soon as possible.\n\n"
+        . "Thank you for your help.\n\n"
+        . "Regards,\nJoinPath Support\n" . support_email() . "\nTelegram: @" . support_telegram();
+    return [$subject, $body];
+}
+
 function page_admin_reports(): void
 {
     require_admin();
-    $rows = db_all("SELECT r.*, p.status AS page_status, p.name AS page_name FROM abuse_reports r LEFT JOIN pages p ON p.id=r.page_id ORDER BY (r.status='open') DESC, r.id DESC LIMIT 200");
+    $rows = db_all("SELECT r.*, p.status AS page_status, p.name AS page_name FROM abuse_reports r LEFT JOIN pages p ON p.id=r.page_id ORDER BY (r.status='open') DESC, (r.status='awaiting') DESC, r.id DESC LIMIT 200");
     layout_start('Abuse reports', 'admin', admin_tabs('reports'));
+    echo '<p class="muted" style="margin:0 0 12px;max-width:720px">Every report gets a ready-to-send email asking the reporter for details. It stays <b>Pending</b> until you press <b>Approve &amp; send</b>. Nothing is emailed to the reporter before that.</p>';
     echo '<div class="card" style="padding-bottom:12px"><div class="scroll"><table style="min-width:900px"><thead><tr><th>When</th><th>Page</th><th>Reason</th><th>Details</th><th>Status</th><th></th></tr></thead><tbody>';
     if (!$rows) {
         echo '<tr><td colspan="6" class="muted">No reports. They appear here when someone uses the Report abuse link.</td></tr>';
     }
     foreach ($rows as $r) {
         $id = (int)$r['id'];
-        $st = ['open' => ['warn', 'Open'], 'actioned' => ['ok', 'Action taken'], 'dismissed' => ['mute', 'Dismissed']][$r['status']] ?? ['mute', $r['status']];
+        $st = ['open' => ['warn', 'Pending'], 'awaiting' => ['info', 'Details requested'], 'actioned' => ['ok', 'Action taken'], 'dismissed' => ['mute', 'Dismissed']][$r['status']] ?? ['mute', $r['status']];
+        $unresolved = in_array($r['status'], ['open', 'awaiting'], true);
         $pageCell = $r['page_id']
             ? '<a class="mono" href="' . e('https://' . $r['slug'] . '.' . cfg('pages_domain', 'joinpath.in')) . '" target="_blank" rel="noopener">' . e($r['slug']) . '</a><div class="muted" style="font-size:12px">' . e((string)$r['page_status']) . '</div>'
             : '<span class="mono">' . e($r['slug']) . '</span><div class="muted" style="font-size:12px">not found</div>';
+        $detail = '<div style="font-size:14px">' . nl2br(e(clip((string)$r['details'], 600))) . '</div>' . ($r['reporter_email'] ? '<div class="muted" style="font-size:12px;margin-top:4px">From ' . e($r['reporter_email']) . '</div>' : '');
+        if ($r['status'] === 'open' && filter_var($r['reporter_email'], FILTER_VALIDATE_EMAIL)) {
+            [$subj, $body] = report_info_mail_draft($r);
+            $detail .= '<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:600;font-size:13.5px">Review the details-request email (ready)</summary>'
+                . '<form method="post" action="/app/admin/report-mail" style="margin-top:10px">' . csrf_field() . '<input type="hidden" name="report_id" value="' . $id . '">'
+                . '<div class="field"><label>To</label><input type="email" value="' . e($r['reporter_email']) . '" readonly></div>'
+                . '<div class="field"><label for="rs' . $id . '">Subject</label><input type="text" id="rs' . $id . '" name="subject" maxlength="190" value="' . e($subj) . '"></div>'
+                . '<div class="field"><label for="rb' . $id . '">Message (you can edit it before sending)</label><textarea id="rb' . $id . '" name="body" style="min-height:260px">' . e($body) . '</textarea></div>'
+                . '<button class="btn sm" type="submit">Approve &amp; send</button> <span class="muted" style="font-size:12px">Replies go to ' . e(support_email()) . '</span></form></details>';
+        } elseif ($r['status'] === 'awaiting') {
+            $detail .= '<div class="muted" style="font-size:12px;margin-top:6px">Details email sent ' . e($r['info_sent_at'] ? to_local($r['info_sent_at'], 'd M, H:i') : '') . '. Waiting for the reporter to reply to ' . e(support_email()) . '.</div>';
+        }
         echo '<tr><td style="white-space:nowrap">' . e(to_local($r['created_at'], 'd M, H:i')) . '</td><td>' . $pageCell . '</td><td>' . e(LP_REPORT_REASONS[$r['reason']] ?? $r['reason']) . '</td>'
-            . '<td style="max-width:360px"><div style="font-size:14px">' . nl2br(e(clip((string)$r['details'], 600))) . '</div>' . ($r['reporter_email'] ? '<div class="muted" style="font-size:12px;margin-top:4px">From ' . e($r['reporter_email']) . '</div>' : '') . '</td>'
+            . '<td style="max-width:420px">' . $detail . '</td>'
             . '<td>' . chip($st[0], $st[1]) . '</td><td>';
-        if ($r['status'] === 'open') {
+        if ($unresolved) {
             echo '<form method="post" action="/app/admin/report" style="display:flex;gap:6px;flex-wrap:wrap">' . csrf_field() . '<input type="hidden" name="report_id" value="' . $id . '">'
                 . ($r['page_id'] ? '<button class="btn danger sm" name="do" value="pause" type="submit">Pause page</button>' : '')
                 . '<button class="btn ghost sm" name="do" value="done" type="submit">Mark done</button><button class="btn ghost sm" name="do" value="dismiss" type="submit">Dismiss</button></form>';
@@ -471,6 +511,59 @@ function page_admin_reports(): void
     }
     echo '</tbody></table></div></div>';
     layout_end();
+}
+
+/** Admin approves the details-request email for one report; only then is it sent. */
+function do_admin_report_mail(): void
+{
+    require_admin();
+    csrf_check();
+    $id = (int)($_POST['report_id'] ?? 0);
+    $r = db_one('SELECT * FROM abuse_reports WHERE id=?', [$id]);
+    if (!$r || $r['status'] !== 'open') {
+        flash('bad', 'This report is not waiting for a details email.');
+        redirect('/app/admin/reports');
+    }
+    $to = (string)$r['reporter_email'];
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
+        flash('bad', 'The reporter did not give a valid email address.');
+        redirect('/app/admin/reports');
+    }
+    [$dSubject, $dBody] = report_info_mail_draft($r);
+    $subject = trim(str_replace(["\r", "\n"], ' ', (string)($_POST['subject'] ?? '')));
+    $body = trim(str_replace("\r\n", "\n", (string)($_POST['body'] ?? '')));
+    $subject = $subject !== '' ? clip($subject, 190) : $dSubject;
+    $body = $body !== '' ? clip($body, 6000) : $dBody;
+    if (!lp_mail($to, $subject, $body, support_email())) {
+        flash('bad', 'The email could not be sent, so the report is still Pending. ' . lp_mail_error());
+        redirect('/app/admin/reports');
+    }
+    db_update('abuse_reports', $id, ['status' => 'awaiting', 'info_sent_at' => now_utc(), 'admin_note' => 'Details requested from reporter']);
+    flash('ok', 'Email sent to ' . $to . '. The report now shows "Details requested".');
+    redirect('/app/admin/reports');
+}
+
+function do_admin_report(): void
+{
+    require_admin();
+    csrf_check();
+    $id = (int)($_POST['report_id'] ?? 0);
+    $r = db_one('SELECT * FROM abuse_reports WHERE id=?', [$id]);
+    if ($r && in_array($r['status'], ['open', 'awaiting'], true)) {
+        $do = (string)($_POST['do'] ?? '');
+        if ($do === 'pause' && $r['page_id']) {
+            db_update('pages', (int)$r['page_id'], ['status' => 'paused']);
+            db_update('abuse_reports', $id, ['status' => 'actioned', 'resolved_at' => now_utc(), 'admin_note' => 'Page paused']);
+            flash('ok', 'Page paused and report closed.');
+        } elseif ($do === 'done') {
+            db_update('abuse_reports', $id, ['status' => 'actioned', 'resolved_at' => now_utc()]);
+            flash('ok', 'Marked as done.');
+        } elseif ($do === 'dismiss') {
+            db_update('abuse_reports', $id, ['status' => 'dismissed', 'resolved_at' => now_utc()]);
+            flash('ok', 'Report dismissed.');
+        }
+    }
+    redirect('/app/admin/reports');
 }
 
 function do_admin_mail(): void
@@ -596,30 +689,6 @@ function do_admin_page(): void
     $back = (string)($_POST['back'] ?? '');
     redirect('/app/admin/pages' . (preg_match('/^[A-Za-z0-9%&=+._~-]{1,200}$/', $back) ? '?' . $back : ''));
 }
-
-function do_admin_report(): void
-{
-    require_admin();
-    csrf_check();
-    $id = (int)($_POST['report_id'] ?? 0);
-    $r = db_one('SELECT * FROM abuse_reports WHERE id=?', [$id]);
-    if ($r && $r['status'] === 'open') {
-        $do = (string)($_POST['do'] ?? '');
-        if ($do === 'pause' && $r['page_id']) {
-            db_update('pages', (int)$r['page_id'], ['status' => 'paused']);
-            db_update('abuse_reports', $id, ['status' => 'actioned', 'resolved_at' => now_utc(), 'admin_note' => 'Page paused']);
-            flash('ok', 'Page paused and report closed.');
-        } elseif ($do === 'done') {
-            db_update('abuse_reports', $id, ['status' => 'actioned', 'resolved_at' => now_utc()]);
-            flash('ok', 'Marked as done.');
-        } elseif ($do === 'dismiss') {
-            db_update('abuse_reports', $id, ['status' => 'dismissed', 'resolved_at' => now_utc()]);
-            flash('ok', 'Report dismissed.');
-        }
-    }
-    redirect('/app/admin/reports');
-}
-
 
 /* ---------- sign-up requests (after payment on SuperProfile) ---------- */
 function page_admin_requests(): void

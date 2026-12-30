@@ -73,6 +73,9 @@ function lp_migrate(): void
         10 => [
             'ALTER TABLE accounts ADD COLUMN hide_branding TINYINT NOT NULL DEFAULT 0',
         ],
+        11 => [
+            'ALTER TABLE abuse_reports ADD COLUMN info_sent_at DATETIME NULL',
+        ],
     ];
     foreach ($steps as $n => $sqls) {
         if ($n <= $v) {

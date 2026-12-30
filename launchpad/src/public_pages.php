@@ -97,7 +97,7 @@ function do_report(): void
     ]);
     lp_mail(support_email(), 'Abuse report #' . $id . ': ' . ($slug ?: 'unknown page'),
         "A page was reported on JoinPath.\n\nPage: " . $old['page'] . "\nReason: " . LP_REPORT_REASONS[$old['reason']] . "\nFrom: " . $old['email']
-        . "\n\n" . $old['details'] . "\n\nReview it: " . rtrim((string)cfg('app_url'), '/') . '/app/admin/reports', $old['email']);
+        . "\n\n" . $old['details'] . "\n\nA details-request email for the reporter is ready and waiting for your approval. Nothing has been sent to the reporter yet.\nReview it: " . rtrim((string)cfg('app_url'), '/') . '/app/admin/reports', $old['email']);
     public_shell('Report sent', '<h1 style="font-size:30px;margin-bottom:8px">Thank you</h1><p>We received your report and will review it. We may write to you at the email you gave.</p><p><a class="btn ghost" href="/">Back</a></p>');
 }
 

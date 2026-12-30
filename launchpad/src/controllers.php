@@ -124,6 +124,7 @@ function app_main(): void
         ['POST', '#^/app/admin/account$#', 'do_admin_account'],
         ['POST', '#^/app/admin/page$#', 'do_admin_page'],
         ['POST', '#^/app/admin/report$#', 'do_admin_report'],
+        ['POST', '#^/app/admin/report-mail$#', 'do_admin_report_mail'],
     ];
     foreach ($routes as [$mth, $re, $fn]) {
         if ($mth === $method && preg_match($re, $path, $m)) {
