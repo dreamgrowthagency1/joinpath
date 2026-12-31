@@ -293,8 +293,18 @@ function svg_line_chart(array $labels, array $series, string $aria, int $w = 640
     foreach ($series as $s) {
         $max = max($max, max($s['values'] ?: [0]));
     }
-    $step = max(1, (int)ceil($max / 4 / 5) * 5);
+    $raw = max(1, $max) / 4;
+    $mag = 10 ** (int)floor(log10($raw));
+    $step = 1;
+    foreach ([1, 2, 5, 10] as $m) {
+        if ($m * $mag >= $raw) {
+            $step = (int)($m * $mag);
+            break;
+        }
+    }
+    $step = max(1, $step);
     $ymax = $step * 4;
+    $short = fn(int $v): string => $v >= 1000000 ? rtrim(rtrim(number_format($v / 1000000, 1), '0'), '.') . 'M' : ($v >= 1000 ? rtrim(rtrim(number_format($v / 1000, 1), '0'), '.') . 'k' : (string)$v);
     $x = fn($i) => $pl + ($n > 1 ? $iw * $i / ($n - 1) : $iw / 2);
     $y = fn($v) => $pt + $ih * (1 - $v / $ymax);
     $g = '';
@@ -302,7 +312,7 @@ function svg_line_chart(array $labels, array $series, string $aria, int $w = 640
         $v = $step * $k;
         $yy = $y($v);
         $g .= '<line x1="' . $pl . '" y1="' . round($yy, 1) . '" x2="' . ($w - $pr) . '" y2="' . round($yy, 1) . '" class="gl"/>';
-        $g .= '<text x="' . ($pl - 8) . '" y="' . round($yy + 4, 1) . '" text-anchor="end" class="gt">' . $v . '</text>';
+        $g .= '<text x="' . ($pl - 8) . '" y="' . round($yy + 4, 1) . '" text-anchor="end" class="gt">' . $short($v) . '</text>';
     }
     $every = $n > 10 ? (int)ceil($n / 8) : 1;
     foreach ($labels as $i => $l) {

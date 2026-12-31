@@ -213,14 +213,14 @@ function page_overview(): void
 {
     $u = require_login();
     $pages = account_pages((int)$u['account_id']);
-    $days = (int)($_GET['days'] ?? 7);
-    $days = in_array($days, [1, 7, 30], true) ? $days : 7;
+    $dRaw = (string)($_GET['days'] ?? '7');
+    $days = in_array($dRaw, ['0', '1', '7', '30'], true) ? (int)$dRaw : 7;   // 0 = Today (since local midnight), 1 = last 24 hours
+    $hourly = $days <= 1;
     $pid = (int)($_GET['page'] ?? 0);
     $sel = array_values(array_filter($pages, fn($p) => !$pid || (int)$p['id'] === $pid));
     $ids = array_map(fn($p) => (int)$p['id'], $sel);
 
-    $sinceTs = time() - $days * 86400;
-    $since = gmdate('Y-m-d H:i:s', $sinceTs);
+    $since = $days === 0 ? local_midnight_utc() : gmdate('Y-m-d H:i:s', time() - $days * 86400);
     $visits = $clicks = $joins = $sent = $unmatched = 0;
     $campaigns = $feed = [];
     $dayJoins = $daySent = [];
@@ -231,7 +231,7 @@ function page_overview(): void
         $rows = db_all("SELECT joined_at, sent_status, matched FROM joins WHERE page_id IN ($in) AND joined_at>=?", array_merge($ids, [$since]));
         foreach ($rows as $r) {
             $joins++;
-            $d = local_day($r['joined_at']);
+            $d = $hourly ? to_local($r['joined_at'], 'Y-m-d H') : local_day($r['joined_at']);
             $dayJoins[$d] = ($dayJoins[$d] ?? 0) + 1;
             if ($r['sent_status'] === 'sent') {
                 $sent++;
@@ -257,11 +257,25 @@ function page_overview(): void
     $gap = $joins > 0 ? round(($joins - $sent) / $joins * 100, 1) : 0.0;
     $labels = [];
     $vJ = $vS = [];
-    $chartDays = $days === 1 ? 7 : $days;
-    foreach (last_days($chartDays) as $d) {
-        $labels[] = day_label($d);
-        $vJ[] = $dayJoins[$d] ?? 0;
-        $vS[] = $daySent[$d] ?? 0;
+    if ($hourly) {
+        // Today and Last 24 hours: one point per hour, in local time.
+        $tz = new DateTimeZone((string)cfg('timezone', 'Asia/Kolkata'));
+        $end = new DateTime('now', $tz);
+        $cur = $days === 0 ? new DateTime('today', $tz) : (new DateTime('now', $tz))->modify('-24 hours');
+        $cur->setTime((int)$cur->format('G'), 0, 0);
+        while ($cur <= $end) {
+            $k = $cur->format('Y-m-d H');
+            $labels[] = $cur->format('g A');
+            $vJ[] = $dayJoins[$k] ?? 0;
+            $vS[] = $daySent[$k] ?? 0;
+            $cur->modify('+1 hour');
+        }
+    } else {
+        foreach (last_days($days) as $d) {
+            $labels[] = day_label($d);
+            $vJ[] = $dayJoins[$d] ?? 0;
+            $vS[] = $daySent[$d] ?? 0;
+        }
     }
 
     $opts = '<form method="get" style="display:flex;gap:10px;flex-wrap:wrap"><select name="page" aria-label="Page" style="width:auto"><option value="0">All pages</option>';
@@ -269,7 +283,7 @@ function page_overview(): void
         $opts .= '<option value="' . $p['id'] . '"' . ((int)$p['id'] === $pid ? ' selected' : '') . '>' . e($p['name']) . '</option>';
     }
     $opts .= '</select><select name="days" aria-label="Range" style="width:auto">';
-    foreach ([1 => 'Last 24 hours', 7 => 'Last 7 days', 30 => 'Last 30 days'] as $k => $l) {
+    foreach ([0 => 'Today', 1 => 'Last 24 hours', 7 => 'Last 7 days', 30 => 'Last 30 days'] as $k => $l) {
         $opts .= '<option value="' . $k . '"' . ($k === $days ? ' selected' : '') . '>' . $l . '</option>';
     }
     $opts .= '</select><button class="btn ghost sm" type="submit">Apply</button></form>';
@@ -288,8 +302,8 @@ function page_overview(): void
     echo '<div class="card hero"><div class="hl"><div class="hk">Telegram joins</div><div class="hv num">' . number_format($joins) . '</div>'
         . '<div class="hs">' . ($visits ? $rate . '% of visits' : 'Counted from your bot') . '</div>'
         . '<dl><div><dt>Visits</dt><dd>' . number_format($visits) . '</dd></div><div><dt>Join rate</dt><dd>' . ($visits ? $rate . '%' : '–') . '</dd></div><div><dt>Sent to Meta</dt><dd>' . number_format($sent) . '</dd></div></dl></div>'
-        . '<div class="hr"><div class="hh"><h2>Joins per day</h2>' . legend_html([['Telegram joins', 'var(--c-join)', false], ['Sent to Meta', 'var(--c-sent)', true]]) . '</div>'
-        . svg_line_chart($labels, [['values' => $vJ, 'color' => 'var(--c-join)'], ['values' => $vS, 'color' => 'var(--c-sent)', 'dashed' => true]], 'Line chart of Telegram joins and joins sent to Meta per day') . '</div></div>';
+        . '<div class="hr"><div class="hh"><h2>Joins per ' . ($hourly ? 'hour' : 'day') . '</h2>' . legend_html([['Telegram joins', 'var(--c-join)', false], ['Sent to Meta', 'var(--c-sent)', true]]) . '</div>'
+        . svg_line_chart($labels, [['values' => $vJ, 'color' => 'var(--c-join)'], ['values' => $vS, 'color' => 'var(--c-sent)', 'dashed' => true]], 'Line chart of Telegram joins and joins sent to Meta per ' . ($hourly ? 'hour' : 'day')) . '</div></div>';
     echo '<div class="grid g5">'
         . kpi_card('Visits', number_format($visits), 'Unique visitors', 'eye', 'visit')
         . kpi_card('Join-link clicks', number_format($clicks), $visits ? round($clicks / $visits * 100, 1) . '% of visits' : '', 'link', 'click')

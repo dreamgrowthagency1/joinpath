@@ -127,6 +127,125 @@ function admin_client_emails(array $a): string
     return '<div style="font-weight:600">' . e($a['name']) . '</div>' . $ul;
 }
 
+/** Platform-wide visits and joins: this/last month totals plus a chart series for the chosen range. Uses the (page_id, time) indexes. */
+function admin_traffic(): array
+{
+    $range = (string)($_GET['range'] ?? '30');
+    if (!in_array($range, ['14', '30', 'month', '6m'], true)) {
+        $range = '30';
+    }
+    $tz = new DateTimeZone((string)cfg('timezone', 'Asia/Kolkata'));
+    $utc = new DateTimeZone('UTC');
+    $toUtc = fn(DateTime $d): string => (clone $d)->setTimezone($utc)->format('Y-m-d H:i:s');
+    $pids = array_map('intval', array_column(db_all('SELECT id FROM pages'), 'id'));
+    $in = $pids ? in_clause($pids) : '0';
+    $count = function (string $table, string $col, string $from, ?string $to = null) use ($pids, $in): int {
+        if (!$pids) {
+            return 0;
+        }
+        return (int)db_val("SELECT COUNT(*) FROM $table WHERE page_id IN ($in) AND $col>=?" . ($to !== null ? " AND $col<?" : ''), array_merge($pids, [$from], $to !== null ? [$to] : []));
+    };
+    $series = function (string $table, string $col, string $from, string $unit) use ($pids, $in): array {
+        if (!$pids) {
+            return [];
+        }
+        $out = [];
+        foreach (db_all('SELECT ' . sql_local_bucket($col, $unit) . " b, COUNT(*) n FROM $table WHERE page_id IN ($in) AND $col>=? GROUP BY b", array_merge($pids, [$from])) as $r) {
+            $out[(string)$r['b']] = (int)$r['n'];
+        }
+        return $out;
+    };
+
+    $thisM = new DateTime('first day of this month 00:00:00', $tz);
+    $lastM = new DateTime('first day of last month 00:00:00', $tz);
+    $m0 = $toUtc($thisM);
+    $m1 = $toUtc($lastM);
+    $k = [
+        'visMonth' => $count('visitors', 'first_seen', $m0),
+        'joinMonth' => $count('joins', 'joined_at', $m0),
+        'visLast' => $count('visitors', 'first_seen', $m1, $m0),
+        'joinLast' => $count('joins', 'joined_at', $m1, $m0),
+        'vis30' => $count('visitors', 'first_seen', gmdate('Y-m-d H:i:s', time() - 30 * 86400)),
+        'join30' => $count('joins', 'joined_at', gmdate('Y-m-d H:i:s', time() - 30 * 86400)),
+        'monthName' => $thisM->format('F'),
+        'lastMonthName' => $lastM->format('F'),
+    ];
+
+    $keys = $labels = [];
+    $unit = 'day';
+    $from = '';
+    if ($range === '6m') {
+        $unit = 'month';
+        $start = new DateTime('first day of this month 00:00:00', $tz);
+        $start->modify('-5 months');
+        $from = $toUtc($start);
+        for ($i = 0; $i < 6; $i++) {
+            $keys[] = $start->format('Y-m');
+            $labels[] = $start->format('M y');
+            $start->modify('+1 month');
+        }
+        $title = 'Last 6 months, month by month';
+    } elseif ($range === 'month') {
+        $from = $m0;
+        $d = new DateTime('first day of this month 00:00:00', $tz);
+        $today = new DateTime('today', $tz);
+        while ($d <= $today) {
+            $keys[] = $d->format('Y-m-d');
+            $labels[] = $d->format('D j');
+            $d->modify('+1 day');
+        }
+        $title = $thisM->format('F Y') . ', day by day';
+    } else {
+        $n = (int)$range;
+        $first = new DateTime('today', $tz);
+        $first->modify('-' . ($n - 1) . ' days');
+        $from = $toUtc($first);
+        foreach (last_days($n) as $day) {
+            $keys[] = $day;
+            $labels[] = day_label($day);
+        }
+        $title = 'Last ' . $n . ' days, day by day';
+    }
+    $sv = $series('visitors', 'first_seen', $from, $unit);
+    $sj = $series('joins', 'joined_at', $from, $unit);
+    $vis = $joins = [];
+    foreach ($keys as $key) {
+        $vis[] = $sv[$key] ?? 0;
+        $joins[] = $sj[$key] ?? 0;
+    }
+    return $k + ['range' => $range, 'title' => $title, 'keys' => $keys, 'labels' => $labels, 'vis' => $vis, 'joins' => $joins];
+}
+
+function admin_traffic_html(array $t): void
+{
+    $rate = fn(int $j, int $v): string => $v > 0 ? round($j / $v * 100, 1) . '%' : '–';
+    $diff = fn(int $now, int $prev): string => $prev > 0 ? (($now >= $prev ? '+' : '') . round(($now - $prev) / $prev * 100) . '% vs last month') : '';
+    echo '<h2 class="sec" id="traffic">Visitors and joins by month</h2><div class="grid g4">'
+        . kpi_card('Visitors in ' . $t['monthName'], number_format($t['visMonth']), $t['lastMonthName'] . ': ' . number_format($t['visLast']) . ($diff($t['visMonth'], $t['visLast']) ? ' · ' . $diff($t['visMonth'], $t['visLast']) : ''), 'eye', 'visit')
+        . kpi_card('Joins in ' . $t['monthName'], number_format($t['joinMonth']), $t['lastMonthName'] . ': ' . number_format($t['joinLast']) . ($diff($t['joinMonth'], $t['joinLast']) ? ' · ' . $diff($t['joinMonth'], $t['joinLast']) : ''), 'users', 'join')
+        . kpi_card('Join rate in ' . $t['monthName'], $rate($t['joinMonth'], $t['visMonth']), $t['lastMonthName'] . ': ' . $rate($t['joinLast'], $t['visLast']), 'scale', 'sent')
+        . kpi_card('Last 30 days', number_format($t['vis30']) . ' visitors', number_format($t['join30']) . ' joins', 'send', 'click')
+        . '</div>';
+    $opts = '';
+    foreach (['14' => 'Last 14 days', '30' => 'Last 30 days', 'month' => 'This month', '6m' => 'Last 6 months'] as $k => $l) {
+        $opts .= '<option value="' . $k . '"' . ($k === $t['range'] ? ' selected' : '') . '>' . $l . '</option>';
+    }
+    $tv = array_sum($t['vis']);
+    $tj = array_sum($t['joins']);
+    echo '<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:6px"><h2 style="margin:0">Traffic across all clients</h2>'
+        . '<form method="get" action="/app/admin#traffic"><select name="range" aria-label="Range" style="width:auto" onchange="this.form.submit()">' . $opts . '</select><noscript> <button class="btn ghost sm" type="submit">Apply</button></noscript></form></div>'
+        . '<p class="muted" style="margin:0 0 14px">' . e($t['title']) . ': <b>' . number_format($tv) . '</b> visitors, <b>' . number_format($tj) . '</b> joins (' . $rate($tj, $tv) . ' join rate).</p>'
+        . legend_html([['Visitors', 'var(--c-visit)', false], ['Telegram joins', 'var(--c-join)', false]])
+        . svg_line_chart($t['labels'], [['values' => $t['vis'], 'color' => 'var(--c-visit)'], ['values' => $t['joins'], 'color' => 'var(--c-join)']], 'Visitors and joins: ' . $t['title'], 900, 260) . '</div>';
+    if ($t['range'] === '6m') {
+        echo '<div class="card" style="padding-bottom:12px"><h2>Month by month</h2><div class="scroll"><table style="min-width:420px"><thead><tr><th>Month</th><th class="r">Visitors</th><th class="r">Telegram joins</th><th class="r">Join rate</th></tr></thead><tbody>';
+        for ($i = count($t['labels']) - 1; $i >= 0; $i--) {
+            echo '<tr><td>' . e($t['labels'][$i]) . '</td><td class="r">' . number_format($t['vis'][$i]) . '</td><td class="r">' . number_format($t['joins'][$i]) . '</td><td class="r">' . $rate($t['joins'][$i], $t['vis'][$i]) . '</td></tr>';
+        }
+        echo '</tbody></table></div></div>';
+    }
+}
+
 function page_admin(): void
 {
     require_admin();
@@ -151,21 +270,7 @@ function page_admin(): void
     $sent7 = $cnt("SELECT COUNT(*) FROM joins WHERE joined_at>=? AND sent_status='sent'", [$d7]);
     $mailFail = $cnt('SELECT COUNT(*) FROM mail_log WHERE ok=0 AND created_at>=?', [utc_plus(-7 * 86400)]);
 
-    $dv = $dj = [];
-    foreach (db_all('SELECT first_seen FROM visitors WHERE first_seen>=?', [gmdate('Y-m-d H:i:s', time() - 15 * 86400)]) as $r) {
-        $k = local_day($r['first_seen']);
-        $dv[$k] = ($dv[$k] ?? 0) + 1;
-    }
-    foreach (db_all('SELECT joined_at FROM joins WHERE joined_at>=?', [gmdate('Y-m-d H:i:s', time() - 15 * 86400)]) as $r) {
-        $k = local_day($r['joined_at']);
-        $dj[$k] = ($dj[$k] ?? 0) + 1;
-    }
-    $labels = $sv = $sj = [];
-    foreach (last_days(14) as $day) {
-        $labels[] = day_label($day);
-        $sv[] = $dv[$day] ?? 0;
-        $sj[] = $dj[$day] ?? 0;
-    }
+    $tr = admin_traffic();
 
     layout_start('Admin', 'admin', admin_tabs('overview'));
     admin_show_cred();
@@ -220,9 +325,7 @@ function page_admin(): void
         . kpi_card('Sent to Meta (7 days)', $join7 ? round($sent7 / $join7 * 100, 1) . '%' : '–', ($join7 - $sent7) . ' not sent', 'send', 'sent')
         . kpi_card('Pages failing checks', (string)$failing, 'See All pages', 'alert', 'click')
         . '</div>';
-    echo '<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px"><h2 style="margin:0">Traffic across all clients</h2>'
-        . legend_html([['Visits', 'var(--c-visit)', false], ['Telegram joins', 'var(--c-join)', false]]) . '</div>'
-        . svg_line_chart($labels, [['values' => $sv, 'color' => 'var(--c-visit)'], ['values' => $sj, 'color' => 'var(--c-join)']], 'Visits and joins per day for the last 14 days', 900, 240) . '</div>';
+    admin_traffic_html($tr);
     layout_end();
 }
 

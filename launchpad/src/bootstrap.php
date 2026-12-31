@@ -69,6 +69,17 @@ function local_day(string $utc): string
     return to_local($utc, 'Y-m-d');
 }
 
+/** SQL expression that turns a UTC DATETIME column into a local hour/day/month bucket string, for GROUP BY. */
+function sql_local_bucket(string $col, string $unit): string
+{
+    $off = (new DateTime('now', new DateTimeZone((string)cfg('timezone', 'Asia/Kolkata'))))->getOffset();
+    $fmt = ['hour' => '%Y-%m-%d %H', 'day' => '%Y-%m-%d', 'month' => '%Y-%m'][$unit] ?? '%Y-%m-%d';
+    if (db()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+        return "strftime('" . $fmt . "', " . $col . ", '" . sprintf('%+d', $off) . " seconds')";
+    }
+    return 'DATE_FORMAT(DATE_ADD(' . $col . ', INTERVAL ' . (int)$off . " SECOND), '" . $fmt . "')";
+}
+
 function ago(?string $utc): string
 {
     if (!$utc) {
