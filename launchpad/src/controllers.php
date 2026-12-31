@@ -22,6 +22,41 @@ function in_clause(array $ids): string
     return implode(',', array_fill(0, count($ids), '?'));
 }
 
+/** Join filter: all joins, sent to Meta, joined without a JoinPath (bot) link, or matched but not sent yet. */
+const LP_JOIN_FILTERS = [
+    'all' => 'All joins',
+    'sent' => 'Sent to Meta',
+    'nolink' => 'Joined without a bot link',
+    'unsent' => 'Failed or retrying',
+];
+
+function join_filter_param(): string
+{
+    $f = (string)($_GET['jf'] ?? 'all');
+    return isset(LP_JOIN_FILTERS[$f]) ? $f : 'all';
+}
+
+/** Extra SQL (starts with AND) for the chosen join filter. $alias is the joins table alias, if any. */
+function join_filter_sql(string $f, string $alias = ''): string
+{
+    $p = $alias !== '' ? $alias . '.' : '';
+    $map = [
+        'sent' => " AND {$p}sent_status='sent'",
+        'nolink' => " AND {$p}matched=0",
+        'unsent' => " AND {$p}matched=1 AND {$p}sent_status<>'sent'",
+    ];
+    return $map[$f] ?? '';
+}
+
+function join_filter_select(string $current, string $name = 'jf'): string
+{
+    $o = '<select name="' . $name . '" aria-label="Join type" style="width:auto">';
+    foreach (LP_JOIN_FILTERS as $k => $l) {
+        $o .= '<option value="' . $k . '"' . ($k === $current ? ' selected' : '') . '>' . e($l) . '</option>';
+    }
+    return $o . '</select>';
+}
+
 function sec_headers(): void
 {
     header('X-Frame-Options: DENY');
@@ -216,6 +251,7 @@ function page_overview(): void
     $dRaw = (string)($_GET['days'] ?? '7');
     $days = in_array($dRaw, ['0', '1', '7', '30'], true) ? (int)$dRaw : 7;   // 0 = Today (since local midnight), 1 = last 24 hours
     $hourly = $days <= 1;
+    $jf = join_filter_param();
     $pid = (int)($_GET['page'] ?? 0);
     $sel = array_values(array_filter($pages, fn($p) => !$pid || (int)$p['id'] === $pid));
     $ids = array_map(fn($p) => (int)$p['id'], $sel);
@@ -228,7 +264,7 @@ function page_overview(): void
         $in = in_clause($ids);
         $visits = (int)db_val("SELECT COUNT(*) FROM visitors WHERE page_id IN ($in) AND first_seen>=?", array_merge($ids, [$since]));
         $clicks = (int)db_val("SELECT COUNT(*) FROM invite_links WHERE page_id IN ($in) AND created_at>=?", array_merge($ids, [$since]));
-        $rows = db_all("SELECT joined_at, sent_status, matched FROM joins WHERE page_id IN ($in) AND joined_at>=?", array_merge($ids, [$since]));
+        $rows = db_all("SELECT joined_at, sent_status, matched FROM joins WHERE page_id IN ($in) AND joined_at>=?" . join_filter_sql($jf), array_merge($ids, [$since]));
         foreach ($rows as $r) {
             $joins++;
             $d = $hourly ? to_local($r['joined_at'], 'Y-m-d H') : local_day($r['joined_at']);
@@ -242,7 +278,7 @@ function page_overview(): void
             }
         }
         $cv = db_all("SELECT utm_campaign c, COUNT(*) n FROM visitors WHERE page_id IN ($in) AND first_seen>=? GROUP BY utm_campaign", array_merge($ids, [$since]));
-        $cj = db_all("SELECT v.utm_campaign c, COUNT(*) n FROM joins j JOIN visitors v ON v.id=j.visitor_id WHERE j.page_id IN ($in) AND j.joined_at>=? GROUP BY v.utm_campaign", array_merge($ids, [$since]));
+        $cj = db_all("SELECT v.utm_campaign c, COUNT(*) n FROM joins j JOIN visitors v ON v.id=j.visitor_id WHERE j.page_id IN ($in) AND j.joined_at>=?" . join_filter_sql($jf, 'j') . " GROUP BY v.utm_campaign", array_merge($ids, [$since]));
         foreach ($cv as $r) {
             $campaigns[$r['c']] = ['visits' => (int)$r['n'], 'joins' => 0];
         }
@@ -252,7 +288,7 @@ function page_overview(): void
         }
         uasort($campaigns, fn($a, $b) => $b['joins'] <=> $a['joins'] ?: $b['visits'] <=> $a['visits']);
         $campaigns = array_slice($campaigns, 0, 8, true);
-        $feed = db_all("SELECT j.*, p.name pname, v.utm_campaign FROM joins j JOIN pages p ON p.id=j.page_id LEFT JOIN visitors v ON v.id=j.visitor_id WHERE j.page_id IN ($in) ORDER BY j.id DESC LIMIT 8", $ids);
+        $feed = db_all("SELECT j.*, p.name pname, v.utm_campaign FROM joins j JOIN pages p ON p.id=j.page_id LEFT JOIN visitors v ON v.id=j.visitor_id WHERE j.page_id IN ($in)" . join_filter_sql($jf, 'j') . " ORDER BY j.id DESC LIMIT 8", $ids);
     }
     $gap = $joins > 0 ? round(($joins - $sent) / $joins * 100, 1) : 0.0;
     $labels = [];
@@ -286,7 +322,7 @@ function page_overview(): void
     foreach ([0 => 'Today', 1 => 'Last 24 hours', 7 => 'Last 7 days', 30 => 'Last 30 days'] as $k => $l) {
         $opts .= '<option value="' . $k . '"' . ($k === $days ? ' selected' : '') . '>' . $l . '</option>';
     }
-    $opts .= '</select><button class="btn ghost sm" type="submit">Apply</button></form>';
+    $opts .= '</select>' . join_filter_select($jf) . '<button class="btn ghost sm" type="submit">Apply</button></form>';
     layout_start('Overview', 'overview', $opts);
 
     if (!$pages) {
@@ -299,11 +335,11 @@ function page_overview(): void
         echo '<div class="flash warn"><strong>' . $unhealthy . ' setup check' . ($unhealthy > 1 ? 's' : '') . ' failing.</strong> <a href="/app/health" style="text-decoration:underline">Open the health check</a></div>';
     }
     $rate = $visits ? round($joins / $visits * 100, 1) : 0;
-    echo '<div class="card hero"><div class="hl"><div class="hk">Telegram joins</div><div class="hv num">' . number_format($joins) . '</div>'
+    echo '<div class="card hero"><div class="hl"><div class="hk">' . e($jf === 'all' ? 'Telegram joins' : LP_JOIN_FILTERS[$jf]) . '</div><div class="hv num">' . number_format($joins) . '</div>'
         . '<div class="hs">' . ($visits ? $rate . '% of visits' : 'Counted from your bot') . '</div>'
         . '<dl><div><dt>Visits</dt><dd>' . number_format($visits) . '</dd></div><div><dt>Join rate</dt><dd>' . ($visits ? $rate . '%' : '–') . '</dd></div><div><dt>Sent to Meta</dt><dd>' . number_format($sent) . '</dd></div></dl></div>'
-        . '<div class="hr"><div class="hh"><h2>Joins per ' . ($hourly ? 'hour' : 'day') . '</h2>' . legend_html([['Telegram joins', 'var(--c-join)', false], ['Sent to Meta', 'var(--c-sent)', true]]) . '</div>'
-        . svg_line_chart($labels, [['values' => $vJ, 'color' => 'var(--c-join)'], ['values' => $vS, 'color' => 'var(--c-sent)', 'dashed' => true]], 'Line chart of Telegram joins and joins sent to Meta per ' . ($hourly ? 'hour' : 'day')) . '</div></div>';
+        . '<div class="hr"><div class="hh"><h2>Joins per ' . ($hourly ? 'hour' : 'day') . '</h2>' . legend_html(array_merge([[$jf === 'all' ? 'Telegram joins' : LP_JOIN_FILTERS[$jf], 'var(--c-join)', false]], $jf === 'all' ? [['Sent to Meta', 'var(--c-sent)', true]] : [])) . '</div>'
+        . svg_line_chart($labels, array_merge([['values' => $vJ, 'color' => 'var(--c-join)']], $jf === 'all' ? [['values' => $vS, 'color' => 'var(--c-sent)', 'dashed' => true]] : []), 'Line chart of Telegram joins and joins sent to Meta per ' . ($hourly ? 'hour' : 'day')) . '</div></div>';
     echo '<div class="grid g5">'
         . kpi_card('Visits', number_format($visits), 'Unique visitors', 'eye', 'visit')
         . kpi_card('Join-link clicks', number_format($clicks), $visits ? round($clicks / $visits * 100, 1) . '% of visits' : '', 'link', 'click')
@@ -696,17 +732,18 @@ function page_joins(): void
     $u = require_login();
     $pages = account_pages((int)$u['account_id']);
     $ids = array_map(fn($p) => (int)$p['id'], $pages);
-    layout_start('Joins', 'joins');
+    $jf = join_filter_param();
+    layout_start('Joins', 'joins', '<form method="get" style="display:flex;gap:10px;flex-wrap:wrap">' . join_filter_select($jf) . '<button class="btn ghost sm" type="submit">Apply</button></form>');
     echo '<div class="card" style="padding-bottom:12px"><div class="scroll"><table style="min-width:640px"><thead><tr><th>When</th><th>Page</th><th>Campaign</th><th>Matched</th><th>Meta</th></tr></thead><tbody>';
-    $rows = $ids ? db_all('SELECT j.*, p.name pname, v.utm_campaign FROM joins j JOIN pages p ON p.id=j.page_id LEFT JOIN visitors v ON v.id=j.visitor_id WHERE j.page_id IN (' . in_clause($ids) . ') ORDER BY j.id DESC LIMIT 200', $ids) : [];
+    $rows = $ids ? db_all('SELECT j.*, p.name pname, v.utm_campaign FROM joins j JOIN pages p ON p.id=j.page_id LEFT JOIN visitors v ON v.id=j.visitor_id WHERE j.page_id IN (' . in_clause($ids) . ')' . join_filter_sql($jf, 'j') . ' ORDER BY j.id DESC LIMIT 200', $ids) : [];
     if (!$rows) {
-        echo '<tr><td colspan="5" class="muted">No joins yet.</td></tr>';
+        echo '<tr><td colspan="5" class="muted">' . ($jf === 'all' ? 'No joins yet.' : 'No joins of this type.') . '</td></tr>';
     }
     foreach ($rows as $r) {
         echo '<tr><td>' . e(to_local($r['joined_at'], 'd M, H:i')) . '</td><td>' . e($r['pname']) . '</td><td>' . e($r['utm_campaign'] ?: '–') . '</td><td>'
             . ((int)$r['matched'] ? 'Yes' : 'No') . '</td><td>' . status_chip($r['sent_status']) . ($r['last_error'] && $r['sent_status'] !== 'sent' ? ' <span class="muted" style="font-size:13px">' . e($r['last_error']) . '</span>' : '') . '</td></tr>';
     }
-    echo '</tbody></table></div></div><p class="muted">Showing the latest 200. Times are in India time.</p>';
+    echo '</tbody></table></div></div><p class="muted">Showing the latest 200' . ($jf === 'all' ? '' : ' (' . e(LP_JOIN_FILTERS[$jf]) . ')') . '. Times are in India time. "Without a bot link" means the person joined the channel through a link that did not come from your JoinPath page, so there is no ad visit to match and nothing is sent to Meta.</p>';
     layout_end();
 }
 

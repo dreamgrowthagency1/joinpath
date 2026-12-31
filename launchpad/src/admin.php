@@ -134,23 +134,25 @@ function admin_traffic(): array
     if (!in_array($range, ['14', '30', 'month', '6m'], true)) {
         $range = '30';
     }
+    $jf = join_filter_param();
+    $jsql = join_filter_sql($jf);
     $tz = new DateTimeZone((string)cfg('timezone', 'Asia/Kolkata'));
     $utc = new DateTimeZone('UTC');
     $toUtc = fn(DateTime $d): string => (clone $d)->setTimezone($utc)->format('Y-m-d H:i:s');
     $pids = array_map('intval', array_column(db_all('SELECT id FROM pages'), 'id'));
     $in = $pids ? in_clause($pids) : '0';
-    $count = function (string $table, string $col, string $from, ?string $to = null) use ($pids, $in): int {
+    $count = function (string $table, string $col, string $from, ?string $to = null) use ($pids, $in, $jsql): int {
         if (!$pids) {
             return 0;
         }
-        return (int)db_val("SELECT COUNT(*) FROM $table WHERE page_id IN ($in) AND $col>=?" . ($to !== null ? " AND $col<?" : ''), array_merge($pids, [$from], $to !== null ? [$to] : []));
+        return (int)db_val("SELECT COUNT(*) FROM $table WHERE page_id IN ($in) AND $col>=?" . ($to !== null ? " AND $col<?" : '') . ($table === 'joins' ? $jsql : ''), array_merge($pids, [$from], $to !== null ? [$to] : []));
     };
-    $series = function (string $table, string $col, string $from, string $unit) use ($pids, $in): array {
+    $series = function (string $table, string $col, string $from, string $unit) use ($pids, $in, $jsql): array {
         if (!$pids) {
             return [];
         }
         $out = [];
-        foreach (db_all('SELECT ' . sql_local_bucket($col, $unit) . " b, COUNT(*) n FROM $table WHERE page_id IN ($in) AND $col>=? GROUP BY b", array_merge($pids, [$from])) as $r) {
+        foreach (db_all('SELECT ' . sql_local_bucket($col, $unit) . " b, COUNT(*) n FROM $table WHERE page_id IN ($in) AND $col>=?" . ($table === 'joins' ? $jsql : '') . ' GROUP BY b', array_merge($pids, [$from])) as $r) {
             $out[(string)$r['b']] = (int)$r['n'];
         }
         return $out;
@@ -213,16 +215,18 @@ function admin_traffic(): array
         $vis[] = $sv[$key] ?? 0;
         $joins[] = $sj[$key] ?? 0;
     }
-    return $k + ['range' => $range, 'title' => $title, 'keys' => $keys, 'labels' => $labels, 'vis' => $vis, 'joins' => $joins];
+    return $k + ['jf' => $jf, 'range' => $range, 'title' => $title, 'keys' => $keys, 'labels' => $labels, 'vis' => $vis, 'joins' => $joins];
 }
 
 function admin_traffic_html(array $t): void
 {
     $rate = fn(int $j, int $v): string => $v > 0 ? round($j / $v * 100, 1) . '%' : '–';
     $diff = fn(int $now, int $prev): string => $prev > 0 ? (($now >= $prev ? '+' : '') . round(($now - $prev) / $prev * 100) . '% vs last month') : '';
+    $jl = $t['jf'] === 'all' ? 'Joins' : LP_JOIN_FILTERS[$t['jf']];
+    $jlow = $t['jf'] === 'all' ? 'Telegram joins' : LP_JOIN_FILTERS[$t['jf']];
     echo '<h2 class="sec" id="traffic">Visitors and joins by month</h2><div class="grid g4">'
         . kpi_card('Visitors in ' . $t['monthName'], number_format($t['visMonth']), $t['lastMonthName'] . ': ' . number_format($t['visLast']) . ($diff($t['visMonth'], $t['visLast']) ? ' · ' . $diff($t['visMonth'], $t['visLast']) : ''), 'eye', 'visit')
-        . kpi_card('Joins in ' . $t['monthName'], number_format($t['joinMonth']), $t['lastMonthName'] . ': ' . number_format($t['joinLast']) . ($diff($t['joinMonth'], $t['joinLast']) ? ' · ' . $diff($t['joinMonth'], $t['joinLast']) : ''), 'users', 'join')
+        . kpi_card($jl . ' in ' . $t['monthName'], number_format($t['joinMonth']), $t['lastMonthName'] . ': ' . number_format($t['joinLast']) . ($diff($t['joinMonth'], $t['joinLast']) ? ' · ' . $diff($t['joinMonth'], $t['joinLast']) : ''), 'users', 'join')
         . kpi_card('Join rate in ' . $t['monthName'], $rate($t['joinMonth'], $t['visMonth']), $t['lastMonthName'] . ': ' . $rate($t['joinLast'], $t['visLast']), 'scale', 'sent')
         . kpi_card('Last 30 days', number_format($t['vis30']) . ' visitors', number_format($t['join30']) . ' joins', 'send', 'click')
         . '</div>';
@@ -233,12 +237,12 @@ function admin_traffic_html(array $t): void
     $tv = array_sum($t['vis']);
     $tj = array_sum($t['joins']);
     echo '<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:6px"><h2 style="margin:0">Traffic across all clients</h2>'
-        . '<form method="get" action="/app/admin#traffic"><select name="range" aria-label="Range" style="width:auto" onchange="this.form.submit()">' . $opts . '</select><noscript> <button class="btn ghost sm" type="submit">Apply</button></noscript></form></div>'
-        . '<p class="muted" style="margin:0 0 14px">' . e($t['title']) . ': <b>' . number_format($tv) . '</b> visitors, <b>' . number_format($tj) . '</b> joins (' . $rate($tj, $tv) . ' join rate).</p>'
-        . legend_html([['Visitors', 'var(--c-visit)', false], ['Telegram joins', 'var(--c-join)', false]])
-        . svg_line_chart($t['labels'], [['values' => $t['vis'], 'color' => 'var(--c-visit)'], ['values' => $t['joins'], 'color' => 'var(--c-join)']], 'Visitors and joins: ' . $t['title'], 900, 260) . '</div>';
+        . '<form method="get" action="/app/admin#traffic" style="display:flex;gap:10px;flex-wrap:wrap"><select name="range" aria-label="Range" style="width:auto" onchange="this.form.submit()">' . $opts . '</select>' . str_replace('<select ', '<select onchange="this.form.submit()" ', join_filter_select($t['jf'])) . '<noscript> <button class="btn ghost sm" type="submit">Apply</button></noscript></form></div>'
+        . '<p class="muted" style="margin:0 0 14px">' . e($t['title']) . ': <b>' . number_format($tv) . '</b> visitors, <b>' . number_format($tj) . '</b> ' . e($t['jf'] === 'all' ? 'joins' : lcfirst($jlow)) . ' (' . $rate($tj, $tv) . ' of visitors).</p>'
+        . legend_html([['Visitors', 'var(--c-visit)', false], [$jlow, 'var(--c-join)', false]])
+        . svg_line_chart($t['labels'], [['values' => $t['vis'], 'color' => 'var(--c-visit)'], ['values' => $t['joins'], 'color' => 'var(--c-join)']], 'Visitors and ' . $jlow . ': ' . $t['title'], 900, 260) . '</div>';
     if ($t['range'] === '6m') {
-        echo '<div class="card" style="padding-bottom:12px"><h2>Month by month</h2><div class="scroll"><table style="min-width:420px"><thead><tr><th>Month</th><th class="r">Visitors</th><th class="r">Telegram joins</th><th class="r">Join rate</th></tr></thead><tbody>';
+        echo '<div class="card" style="padding-bottom:12px"><h2>Month by month</h2><div class="scroll"><table style="min-width:420px"><thead><tr><th>Month</th><th class="r">Visitors</th><th class="r">' . e($jlow) . '</th><th class="r">Rate</th></tr></thead><tbody>';
         for ($i = count($t['labels']) - 1; $i >= 0; $i--) {
             echo '<tr><td>' . e($t['labels'][$i]) . '</td><td class="r">' . number_format($t['vis'][$i]) . '</td><td class="r">' . number_format($t['joins'][$i]) . '</td><td class="r">' . $rate($t['joins'][$i], $t['vis'][$i]) . '</td></tr>';
         }

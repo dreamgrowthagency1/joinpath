@@ -315,10 +315,19 @@ function svg_line_chart(array $labels, array $series, string $aria, int $w = 640
         $g .= '<text x="' . ($pl - 8) . '" y="' . round($yy + 4, 1) . '" text-anchor="end" class="gt">' . $short($v) . '</text>';
     }
     $every = $n > 10 ? (int)ceil($n / 8) : 1;
-    foreach ($labels as $i => $l) {
-        if ($i % $every === 0 || $i === $n - 1) {
-            $g .= '<text x="' . round($x($i), 1) . '" y="' . ($h - 10) . '" text-anchor="middle" class="gt">' . e($l) . '</text>';
+    $show = [];
+    for ($i = 0; $i < $n; $i += $every) {
+        $show[] = $i;
+    }
+    if ($n > 0 && end($show) !== $n - 1) {
+        // always label the newest point; drop the previous label if it would collide with it
+        if (($n - 1) - end($show) < $every * 0.7) {
+            array_pop($show);
         }
+        $show[] = $n - 1;
+    }
+    foreach ($show as $i) {
+        $g .= '<text x="' . round($x($i), 1) . '" y="' . ($h - 10) . '" text-anchor="middle" class="gt">' . e($labels[$i]) . '</text>';
     }
     $body = '';
     foreach ($series as $s) {
