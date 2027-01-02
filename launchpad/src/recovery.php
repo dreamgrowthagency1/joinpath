@@ -177,7 +177,7 @@ function recovery_norm(string $h): string
 }
 
 /** Best guess of which column holds what. Returns field => column index or -1. */
-function recovery_guess_cols(array $headers): array
+function recovery_guess_cols(array $headers, array $rows = []): array
 {
     $rules = [
         'email' => ['/^(customer|buyer|user|billing|contact)?e?mail(id|address)?$/', '/mail/'],
@@ -186,6 +186,7 @@ function recovery_guess_cols(array $headers): array
         'status' => ['/^(payment|order|checkout|transaction)?status$/', '/status|state/'],
         'amount' => ['/^(total|amount|price|orderamount|orderTotal|grandtotal|paymentamount)$/i', '/amount|total|price/'],
         'date' => ['/^(created|order|payment|attempt)?(date|time|datetime|at|on)$/', '/date|time|createdat/'],
+        'product' => ['/^(products?|items?|plans?|offers?|services?)$/', '/product|item|offer|service/'],
     ];
     $skip = ['name' => '/product|plan|item|offer|coupon|business|company|page|channel/', 'amount' => '/discount|tax|fee|gst/', 'date' => '/update|expire|valid/'];
     $norm = array_map('recovery_norm', $headers);
@@ -205,6 +206,41 @@ function recovery_guess_cols(array $headers): array
                 $used[$i] = true;
                 break 2;
             }
+        }
+    }
+    // Some exports have one "Customer" column that holds the email (and sometimes a phone or a name instead).
+    // So the email column is also found by looking at the values.
+    $ratio = function (int $i) use ($rows): float {
+        $n = $hit = 0;
+        foreach (array_slice($rows, 1, 200) as $r) {
+            $v = trim((string)($r[$i] ?? ''));
+            if ($v === '') {
+                continue;
+            }
+            $n++;
+            if (filter_var($v, FILTER_VALIDATE_EMAIL)) {
+                $hit++;
+            }
+        }
+        return $n > 0 ? $hit / $n : 0.0;
+    };
+    if ($rows && ($res['email'] < 0 || $ratio($res['email']) < 0.3)) {
+        $best = -1;
+        $bestR = 0.3;
+        foreach (array_keys($headers) as $i) {
+            $r = $ratio($i);
+            if ($r >= $bestR) {
+                $bestR = $r;
+                $best = $i;
+            }
+        }
+        if ($best >= 0) {
+            foreach ($res as $f => $i) {
+                if ($i === $best) {
+                    $res[$f] = -1;
+                }
+            }
+            $res['email'] = $best;
         }
     }
     return $res;
@@ -259,15 +295,19 @@ function recovery_parse_date(string $s): ?string
  * @param array $cols      field => column index (or -1)
  * @param array $mailVals  lower-cased status value => true when people with that status should be mailed
  */
-function recovery_import(array $rows, array $cols, array $mailVals): array
+function recovery_import(array $rows, array $cols, array $mailVals, array $prodVals = []): array
 {
-    $st = ['rows' => count($rows), 'new' => 0, 'updated' => 0, 'paid' => 0, 'client' => 0, 'invalid' => 0, 'skipped_status' => 0, 'unsub' => 0, 'old' => 0, 'marked' => 0];
+    $st = ['other_product' => 0, 'rows' => count($rows), 'new' => 0, 'updated' => 0, 'paid' => 0, 'client' => 0, 'invalid' => 0, 'skipped_status' => 0, 'unsub' => 0, 'old' => 0, 'marked' => 0];
     $hasStatus = $cols['status'] >= 0;
+    $hasProd = ($cols['product'] ?? -1) >= 0;
     $get = fn(array $r, string $f): string => $cols[$f] >= 0 ? trim((string)($r[$cols[$f]] ?? '')) : '';
     $now = now_utc();
     // pass 1: who is shown as paid anywhere in the file (paid wins over a failed attempt by the same person)
     $paidSet = [];
     foreach ($rows as $r) {
+        if ($hasProd && empty($prodVals[strtolower($get($r, 'product'))])) {
+            continue;
+        }
         $em = strtolower($get($r, 'email'));
         if ($hasStatus && $em !== '' && recovery_classify($get($r, 'status')) === 'paid' && empty($mailVals[strtolower($get($r, 'status'))])) {
             $paidSet[$em] = true;
@@ -276,6 +316,10 @@ function recovery_import(array $rows, array $cols, array $mailVals): array
     // pass 2: the people to keep, one per email, newest attempt
     $keep = [];
     foreach ($rows as $r) {
+        if ($hasProd && empty($prodVals[strtolower($get($r, 'product'))])) {
+            $st['other_product']++;
+            continue;
+        }
         $em = strtolower($get($r, 'email'));
         if (!filter_var($em, FILTER_VALIDATE_EMAIL) || strlen($em) > 190) {
             $st['invalid']++;
@@ -345,7 +389,7 @@ function recovery_summary(array $s): string
 {
     $m = 'Read ' . $s['rows'] . ' rows. ' . $s['new'] . ' new' . ($s['updated'] ? ', ' . $s['updated'] . ' already in the list' : '') . '.';
     $skip = [];
-    foreach (['paid' => 'paid', 'client' => 'already JoinPath clients', 'unsub' => 'asked not to be mailed', 'invalid' => 'without a valid email', 'skipped_status' => 'with a status you chose not to mail'] as $k => $l) {
+    foreach (['paid' => 'paid', 'client' => 'already JoinPath clients', 'unsub' => 'asked not to be mailed', 'invalid' => 'without an email address (phone or name only)', 'other_product' => 'who tried another product', 'skipped_status' => 'with a status you chose not to mail'] as $k => $l) {
         if ($s[$k] > 0) {
             $skip[] = $s[$k] . ' ' . $l;
         }
@@ -360,6 +404,38 @@ function recovery_summary(array $s): string
         $m .= ' ' . $s['old'] . ' tried more than ' . LP_RECOVERY_MAX_AGE_DAYS . ' days ago, so they will not be mailed.';
     }
     return $m;
+}
+
+/** Default for a product in the file: JoinPath products yes, everything else no (unless the file has only one product). */
+function recovery_product_default(string $value, int $distinct): bool
+{
+    return $distinct <= 1 || (bool)preg_match('/join\s*-?\s*path/i', $value);
+}
+
+function recovery_prodmap(): array
+{
+    $r = db_one("SELECT body FROM recovery_templates WHERE k='prodmap'");
+    $m = $r ? json_decode((string)$r['body'], true) : [];
+    return is_array($m) ? $m : [];
+}
+
+function recovery_prodmap_save(array $m): void
+{
+    $m = array_slice($m, -60, null, true);
+    db_exec("DELETE FROM recovery_templates WHERE k='prodmap'");
+    db_insert('recovery_templates', ['k' => 'prodmap', 'subject' => '-', 'body' => (string)json_encode($m, JSON_UNESCAPED_UNICODE)]);
+}
+
+/** product value (lower case) => true when people who tried it should be mailed, using saved choices first. */
+function recovery_product_choices(array $products): array
+{
+    $saved = recovery_prodmap();
+    $out = [];
+    foreach ($products as $p) {
+        $k = strtolower((string)$p['value']);
+        $out[$k] = array_key_exists($k, $saved) ? (bool)$saved[$k] : recovery_product_default((string)$p['value'], count($products));
+    }
+    return $out;
 }
 
 /* ---------------------------------------------------------------- templates and sending */
@@ -514,7 +590,7 @@ function page_admin_recovery(): void
             $id = (int)$l['id'];
             $n = (int)$l['send_count'];
             echo '<tr><td><input type="checkbox" class="recbox" name="ids[]" value="' . $id . '" checked aria-label="Send to ' . e($l['email']) . '"></td>'
-                . '<td><b>' . e($l['name'] !== '' ? $l['name'] : '(no name)') . '</b><div class="muted" style="font-size:12.5px">' . e($l['email']) . '</div></td>'
+                . '<td><b>' . e($l['name'] !== '' ? $l['name'] : $l['email']) . '</b>' . ($l['name'] !== '' ? '<div class="muted" style="font-size:12.5px">' . e($l['email']) . '</div>' : '') . '</td>'
                 . '<td class="mono">' . e($l['phone']) . '</td>'
                 . '<td style="white-space:nowrap">' . e(to_local($l['seen_at'], 'd M, H:i')) . '<div class="muted" style="font-size:12px">' . e(ago($l['seen_at'])) . '</div></td>'
                 . '<td>' . e($l['last_status']) . ($l['amount'] !== '' ? '<div class="muted" style="font-size:12px">' . e($l['amount']) . '</div>' : '') . '</td>'
@@ -544,7 +620,7 @@ function page_admin_recovery(): void
         foreach ($hist as $l) {
             $client = db_one('SELECT id FROM users WHERE email=?', [$l['email']]);
             $now = $client ? chip('ok', 'Became a client') : ($l['unsub_at'] ? chip('mute', 'Asked to stop') : ($l['paid_at'] ? chip('ok', 'Paid') : ((int)$l['send_count'] >= LP_RECOVERY_MAX_MAILS ? chip('mute', 'Finished') : chip('info', 'Reminder possible'))));
-            echo '<tr><td><b>' . e($l['name'] !== '' ? $l['name'] : '(no name)') . '</b><div class="muted" style="font-size:12.5px">' . e($l['email']) . '</div></td>'
+            echo '<tr><td><b>' . e($l['name'] !== '' ? $l['name'] : $l['email']) . '</b>' . ($l['name'] !== '' ? '<div class="muted" style="font-size:12.5px">' . e($l['email']) . '</div>' : '') . '</td>'
                 . '<td style="white-space:nowrap">' . e($l['last_sent_at'] ? to_local($l['last_sent_at'], 'd M, H:i') : '-') . '</td><td>' . (int)$l['send_count'] . '</td><td>' . $now . '</td></tr>';
         }
         echo '</tbody></table></div></div>';
@@ -557,7 +633,7 @@ function recovery_confirm_html(array $p): void
 {
     $headers = $p['rows'][0];
     $cols = $p['cols'];
-    $fields = ['email' => 'Email (required)', 'name' => 'Name', 'phone' => 'Phone', 'status' => 'Payment status', 'date' => 'Date of the attempt', 'amount' => 'Amount'];
+    $fields = ['email' => 'Email (required)', 'name' => 'Name', 'phone' => 'Phone', 'status' => 'Payment status', 'date' => 'Date of the attempt', 'amount' => 'Amount', 'product' => 'Product'];
     echo '<div class="card"><h3 style="margin:0 0 6px">Check how the file was read</h3><p class="muted" style="margin:0 0 14px;font-size:14px">' . e($p['file']) . ': ' . (count($p['rows']) - 1) . ' rows. Nothing is saved or emailed yet.</p>'
         . '<form method="post" action="/app/admin/recovery/import">' . csrf_field()
         . '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px">';
@@ -569,6 +645,18 @@ function recovery_confirm_html(array $p): void
         echo '</select></div>';
     }
     echo '</div>';
+    if (!empty($p['products'])) {
+        $choices = recovery_product_choices($p['products']);
+        echo '<h4 style="margin:18px 0 6px">Products in the file</h4><p class="muted" style="margin:0 0 10px;font-size:13.5px">Only people who tried a JoinPath product should get the JoinPath email. Other products are left out unless you change it.</p>'
+            . '<div class="scroll"><table style="min-width:420px"><thead><tr><th>Product</th><th>Rows</th><th>Email these people?</th></tr></thead><tbody>';
+        foreach ($p['products'] as $i => $s) {
+            $yes = $choices[strtolower((string)$s['value'])] ?? false;
+            echo '<tr><td><b>' . e($s['value'] !== '' ? $s['value'] : '(empty)') . '</b><input type="hidden" name="pv[' . $i . ']" value="' . e($s['value']) . '"></td><td>' . (int)$s['n'] . '</td>'
+                . '<td><select name="pa[' . $i . ']" aria-label="Action for ' . e($s['value']) . '"><option value="mail"' . ($yes ? ' selected' : '') . '>Yes, email them</option>'
+                . '<option value="skip"' . (!$yes ? ' selected' : '') . '>No, leave them out</option></select></td></tr>';
+        }
+        echo '</tbody></table></div>';
+    }
     if ($p['statuses']) {
         echo '<h4 style="margin:18px 0 6px">Payment status values in the file</h4><p class="muted" style="margin:0 0 10px;font-size:13.5px">Choose who gets the email. People marked paid are never mailed. If the status column is changed above, re-upload the file.</p>'
             . '<div class="scroll"><table style="min-width:420px"><thead><tr><th>Status</th><th>Rows</th><th>Email these people?</th></tr></thead><tbody>';
@@ -636,17 +724,18 @@ function do_admin_recovery_upload(): void
         flash('bad', $err);
         redirect('/app/admin/recovery');
     }
-    $cols = recovery_guess_cols($rows[0]);
+    $cols = recovery_guess_cols($rows[0], $rows);
     $sig = md5(implode('|', array_map('recovery_norm', $rows[0])));
     $saved = json_decode(lp_setting('recovery_map'), true);
     if (is_array($saved) && ($saved['sig'] ?? '') === $sig) {
-        foreach (['email', 'name', 'phone', 'status', 'date', 'amount'] as $fld) {
+        foreach (['email', 'name', 'phone', 'status', 'date', 'amount', 'product'] as $fld) {
             if (isset($saved[$fld])) {
                 $cols[$fld] = (int)$saved[$fld];
             }
         }
     }
     $statuses = recovery_distinct_statuses($rows, $cols['status']);
+    $products = recovery_distinct_statuses($rows, $cols['product']);
     $allKnown = true;
     foreach ($statuses as $s) {
         if (recovery_classify((string)$s['value']) === 'unknown') {
@@ -659,11 +748,11 @@ function do_admin_recovery_upload(): void
         foreach ($statuses as $s) {
             $mailVals[strtolower((string)$s['value'])] = recovery_classify((string)$s['value']) === 'incomplete';
         }
-        $stats = recovery_import(array_slice($rows, 1), $cols, $mailVals);
+        $stats = recovery_import(array_slice($rows, 1), $cols, $mailVals, recovery_product_choices($products));
         flash('ok', recovery_summary($stats));
         redirect('/app/admin/recovery');
     }
-    $_SESSION['rec_import'] = ['rows' => $rows, 'cols' => $cols, 'statuses' => $statuses, 'file' => clip((string)$f['name'], 80), 'sig' => $sig];
+    $_SESSION['rec_import'] = ['rows' => $rows, 'cols' => $cols, 'statuses' => $statuses, 'products' => $products, 'file' => clip((string)$f['name'], 80), 'sig' => $sig];
     redirect('/app/admin/recovery');
 }
 
@@ -678,7 +767,7 @@ function do_admin_recovery_import(): void
     }
     $n = count($p['rows'][0]);
     $cols = [];
-    foreach (['email', 'name', 'phone', 'status', 'date', 'amount'] as $fld) {
+    foreach (['email', 'name', 'phone', 'status', 'date', 'amount', 'product'] as $fld) {
         $i = (int)($_POST['col_' . $fld] ?? -1);
         $cols[$fld] = ($i >= 0 && $i < $n) ? $i : -1;
     }
@@ -701,7 +790,21 @@ function do_admin_recovery_import(): void
             }
         }
     }
-    $stats = recovery_import(array_slice($p['rows'], 1), $cols, $mailVals);
+    $prodVals = [];
+    if ($cols['product'] >= 0) {
+        $products = recovery_distinct_statuses($p['rows'], $cols['product']);
+        if ($cols['product'] === ($p['cols']['product'] ?? -1)) {
+            $posted = (array)($_POST['pv'] ?? []);
+            $acts = (array)($_POST['pa'] ?? []);
+            foreach ($posted as $i => $val) {
+                $prodVals[strtolower(trim((string)$val))] = ($acts[$i] ?? 'skip') === 'mail';
+            }
+            recovery_prodmap_save(array_merge(recovery_prodmap(), $prodVals));
+        } else {
+            $prodVals = recovery_product_choices($products);
+        }
+    }
+    $stats = recovery_import(array_slice($p['rows'], 1), $cols, $mailVals, $prodVals);
     lp_setting_set('recovery_map', (string)json_encode(['sig' => $p['sig']] + $cols));
     unset($_SESSION['rec_import']);
     flash('ok', recovery_summary($stats));
