@@ -61,7 +61,7 @@ function lp_mail_error(?string $set = null): string
 }
 
 /** Minimal SMTP client (implicit TLS on 465, or STARTTLS on 587). Returns '' on success, else the error. */
-function lp_smtp_send(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $body, string $replyTo): string
+function lp_smtp_send(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $body, string $replyTo, array $extra = []): string
 {
     $ctx = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
     $fp = @stream_socket_client(($port === 465 ? 'ssl://' : 'tcp://') . $host . ':' . $port, $en, $es, 12, STREAM_CLIENT_CONNECT, $ctx);
@@ -131,6 +131,9 @@ function lp_smtp_send(string $host, int $port, string $user, string $pass, strin
         if ($replyTo !== '') {
             $hdr .= "\r\nReply-To: " . $replyTo;
         }
+        foreach ($extra as $hn => $hv) {
+            $hdr .= "\r\n" . $hn . ': ' . str_replace(["\r", "\n"], ' ', (string)$hv);
+        }
         $e = $cmd($hdr . "\r\n\r\n" . chunk_split(base64_encode($body)) . "\r\n.", [250]);
     }
     @fwrite($fp, "QUIT\r\n");
@@ -139,9 +142,9 @@ function lp_smtp_send(string $host, int $port, string $user, string $pass, strin
 }
 
 /** Best-effort email. Uses the SMTP settings from Admin > Requests when saved, else PHP mail(). */
-function lp_mail(string $to, string $subject, string $body, string $replyTo = ''): bool
+function lp_mail(string $to, string $subject, string $body, string $replyTo = '', array $extra = []): bool
 {
-    $ok = lp_mail_send($to, $subject, $body, $replyTo);
+    $ok = lp_mail_send($to, $subject, $body, $replyTo, $extra);
     try {
         db_insert('mail_log', ['to_email' => clip($to, 190), 'subject' => clip($subject, 190), 'ok' => $ok ? 1 : 0, 'error' => $ok ? '' : clip(lp_mail_error(), 250), 'created_at' => now_utc()]);
     } catch (Throwable $e) {
@@ -150,7 +153,7 @@ function lp_mail(string $to, string $subject, string $body, string $replyTo = ''
     return $ok;
 }
 
-function lp_mail_send(string $to, string $subject, string $body, string $replyTo = ''): bool
+function lp_mail_send(string $to, string $subject, string $body, string $replyTo = '', array $extra = []): bool
 {
     $subject = str_replace(["\r", "\n"], ' ', $subject);
     $replyTo = filter_var($replyTo, FILTER_VALIDATE_EMAIL) ? $replyTo : '';
@@ -160,7 +163,7 @@ function lp_mail_send(string $to, string $subject, string $body, string $replyTo
         $user = lp_setting('smtp_user');
         $from = filter_var($user, FILTER_VALIDATE_EMAIL) ? $user : support_email();
         try {
-            $err = lp_smtp_send($host, (int)(lp_setting('smtp_port') ?: 465), $user, dec(lp_setting('smtp_pass')), $from, $to, $subject, $body, $replyTo);
+            $err = lp_smtp_send($host, (int)(lp_setting('smtp_port') ?: 465), $user, dec(lp_setting('smtp_pass')), $from, $to, $subject, $body, $replyTo, $extra);
         } catch (Throwable $t) {
             $err = 'Email error: ' . $t->getMessage();
         }
@@ -171,6 +174,9 @@ function lp_mail_send(string $to, string $subject, string $body, string $replyTo
     $headers = 'From: JoinPath <noreply@' . ($domain ?: 'localhost') . ">\r\nContent-Type: text/plain; charset=utf-8\r\nX-Mailer: JoinPath";
     if ($replyTo !== '') {
         $headers .= "\r\nReply-To: " . $replyTo;
+    }
+    foreach ($extra as $hn => $hv) {
+        $headers .= "\r\n" . $hn . ': ' . str_replace(["\r", "\n"], ' ', (string)$hv);
     }
     try {
         $ok = (bool)@mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $headers);

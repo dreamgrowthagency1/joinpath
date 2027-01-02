@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once LP_SRC . '/ui.php';
 require_once LP_SRC . '/public_pages.php';
 require_once LP_SRC . '/admin.php';
+require_once LP_SRC . '/recovery.php';
 
 const RESERVED_SLUGS = ['www', 'app', 'api', 'mail', 'admin', 'dashboard', 'login', 'static', 'assets', 'cdn', 'ftp', 'smtp', 'cpanel', 'webmail', 'hook', 'test'];
 
@@ -160,6 +161,14 @@ function app_main(): void
         ['POST', '#^/app/admin/page$#', 'do_admin_page'],
         ['POST', '#^/app/admin/report$#', 'do_admin_report'],
         ['POST', '#^/app/admin/report-mail$#', 'do_admin_report_mail'],
+        ['GET', '#^/app/admin/recovery$#', 'page_admin_recovery'],
+        ['POST', '#^/app/admin/recovery/upload$#', 'do_admin_recovery_upload'],
+        ['POST', '#^/app/admin/recovery/import$#', 'do_admin_recovery_import'],
+        ['POST', '#^/app/admin/recovery/cancel$#', 'do_admin_recovery_cancel'],
+        ['POST', '#^/app/admin/recovery/send$#', 'do_admin_recovery_send'],
+        ['POST', '#^/app/admin/recovery/skip$#', 'do_admin_recovery_skip'],
+        ['GET', '#^/unsubscribe$#', 'page_unsubscribe'],
+        ['POST', '#^/unsubscribe$#', 'do_unsubscribe'],
     ];
     foreach ($routes as [$mth, $re, $fn]) {
         if ($mth === $method && preg_match($re, $path, $m)) {

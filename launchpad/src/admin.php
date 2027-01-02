@@ -45,7 +45,7 @@ function admin_tabs(string $active): string
     $open = (int)db_val("SELECT COUNT(*) FROM abuse_reports WHERE status IN ('open','awaiting')");
     $pend = (int)db_val("SELECT COUNT(*) FROM signup_requests WHERE status='pending'");
     $tabs = ['overview' => ['Overview', '/app/admin'], 'clients' => ['Clients & billing', '/app/admin/clients'], 'requests' => ['Requests' . ($pend ? ' (' . $pend . ')' : ''), '/app/admin/requests'],
-        'pages' => ['All pages', '/app/admin/pages'], 'reports' => ['Reports' . ($open ? ' (' . $open . ')' : ''), '/app/admin/reports'], 'emails' => ['Emails', '/app/admin/emails'], 'vizible' => ['Vizible', '/app/admin/vizible'], 'manager' => ['Manager', '/app/admin/manager']];
+        'pages' => ['All pages', '/app/admin/pages'], 'reports' => ['Reports' . ($open ? ' (' . $open . ')' : ''), '/app/admin/reports'], 'recovery' => ['Incomplete payments', '/app/admin/recovery'], 'emails' => ['Emails', '/app/admin/emails'], 'vizible' => ['Vizible', '/app/admin/vizible'], 'manager' => ['Manager', '/app/admin/manager']];
     $h = '<div class="seg" style="margin-bottom:0;align-self:flex-start;flex-wrap:wrap">';
     foreach ($tabs as $k => [$l, $href]) {
         $h .= '<a class="segopt' . ($k === $active ? ' on' : '') . '" href="' . $href . '"><span>' . e($l) . '</span></a>';

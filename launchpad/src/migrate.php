@@ -76,6 +76,15 @@ function lp_migrate(): void
         11 => [
             'ALTER TABLE abuse_reports ADD COLUMN info_sent_at DATETIME NULL',
         ],
+        12 => [
+            'CREATE TABLE IF NOT EXISTS recovery_leads (id ' . $pk . ', email VARCHAR(190) NOT NULL, name VARCHAR(110) NOT NULL DEFAULT \'\', phone VARCHAR(40) NOT NULL DEFAULT \'\', '
+                . 'last_status VARCHAR(60) NOT NULL DEFAULT \'\', amount VARCHAR(30) NOT NULL DEFAULT \'\', seen_at DATETIME NOT NULL, uploaded_at DATETIME NOT NULL, '
+                . 'send_count INT NOT NULL DEFAULT 0, first_sent_at DATETIME NULL, last_sent_at DATETIME NULL, unsub_at DATETIME NULL, paid_at DATETIME NULL, '
+                . 'last_error VARCHAR(250) NOT NULL DEFAULT \'\')' . $tail,
+            'CREATE UNIQUE INDEX ux_recovery_email ON recovery_leads (email)',
+            'CREATE INDEX ix_recovery_seen ON recovery_leads (seen_at)',
+            'CREATE TABLE IF NOT EXISTS recovery_templates (k VARCHAR(10) NOT NULL PRIMARY KEY, subject VARCHAR(190) NOT NULL, body TEXT NOT NULL)' . $tail,
+        ],
     ];
     foreach ($steps as $n => $sqls) {
         if ($n <= $v) {
